@@ -3,6 +3,10 @@
 The version a release is tagged with is the one in `version.go`, and the
 release workflow refuses to publish without a section here that names it.
 
+## Unreleased
+
+- **The page's tab is called "SummaReader Sync"**, not "Pair a device".
+
 ## 2.3.0
 
 - **Delete synced data from the pairing page.** A button at the bottom empties the library on the server after you type `delete`: every entry and picture goes, devices stay paired and are told who emptied it, and any device that still syncs uploads its library again. Also `POST /operator/wipe` with `{"confirm":"delete"}`.
