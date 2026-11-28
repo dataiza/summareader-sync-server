@@ -5,6 +5,7 @@ release workflow refuses to publish without a section here that names it.
 
 ## Unreleased
 
+- **The version in `/metrics`** as `summareader_server_build_info{version="…"} 1`, and a *Version* figure first on the Grafana dashboard.
 - **The database's size on disk** in `/metrics` (`summareader_server_database_bytes`, by file, write-ahead log included), and on the Grafana dashboard: an *On disk* figure beside *Ciphertext held*, and a *Size* panel with both over time.
 - **Add another device** under a shown pairing code goes back to the form, so pairing several devices needs no reload. The shown code is cleared from the page.
 - **Delete synced data is folded away** until its heading is clicked.

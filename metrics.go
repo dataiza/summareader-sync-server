@@ -131,6 +131,9 @@ func handleMetrics(e *core.RequestEvent) error {
 	}
 	metric("go_goroutines", "Goroutines currently running.", "gauge",
 		map[string]float64{"": float64(runtime.NumGoroutine())})
+	// Always 1; the version is the label, which is how a dashboard shows text.
+	metric("summareader_server_build_info", "The version this server runs.", "gauge",
+		map[string]float64{`{version="` + version + `"}`: 1})
 	metric("process_start_time_seconds", "When this process started.", "gauge",
 		map[string]float64{"": float64(started.Unix())})
 	metric("summareader_server_uptime_seconds", "How long it has been up.",
