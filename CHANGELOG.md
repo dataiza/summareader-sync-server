@@ -3,7 +3,7 @@
 The version a release is tagged with is the one in `version.go`, and the
 release workflow refuses to publish without a section here that names it.
 
-## Unreleased
+## 2.4.0
 
 - **The version in `/metrics`** as `summareader_server_build_info{version="…"} 1`, and a *Version* figure first on the Grafana dashboard.
 - **The database's size on disk** in `/metrics` (`summareader_server_database_bytes`, by file, write-ahead log included), and on the Grafana dashboard: an *On disk* figure beside *Ciphertext held*, and a *Size* panel with both over time.
