@@ -3,6 +3,10 @@
 The version a release is tagged with is the one in `version.go`, and the
 release workflow refuses to publish without a section here that names it.
 
+## Unreleased
+
+- **`process_cpu_seconds_total` in `/metrics`**, so the Grafana dashboard's CPU panel has data. CPU time is read from the system (getrusage, or GetProcessTimes on Windows).
+
 ## 2.3.1
 
 - **Chart: memory limit 512Mi**, up from 256Mi. The request stays at 64Mi; the server idles near 40 MB, and the limit is headroom for a wipe or a large library arriving at once.

@@ -107,6 +107,10 @@ func handleMetrics(e *core.RequestEvent) error {
 	runtime.ReadMemStats(&mem)
 	metric("process_resident_memory_bytes", "Memory this process is holding.",
 		"gauge", map[string]float64{"": float64(mem.Sys)})
+	if cpu, ok := cpuSeconds(); ok {
+		metric("process_cpu_seconds_total", "CPU time this process has used, user and system.",
+			"counter", map[string]float64{"": cpu})
+	}
 	metric("go_goroutines", "Goroutines currently running.", "gauge",
 		map[string]float64{"": float64(runtime.NumGoroutine())})
 	metric("process_start_time_seconds", "When this process started.", "gauge",
