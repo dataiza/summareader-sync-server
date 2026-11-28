@@ -52,7 +52,17 @@ var insecureHTTP bool
 // A pair where one half is missing is refused rather than replaced. Replacing
 // it would change the fingerprint under every paired device without a word,
 // and a server that will not start says what is wrong far more plainly.
+// Two callers at once (two pairing presses on a server with no certificate
+// yet) both saw no pair, both wrote one, and the second write failed on the
+// first one's file. Card 1184.
+//
+// ponytail: one process lock; a second process creating the pair at the same
+// moment (the console beside serve) is still refused by the exclusive create.
+var certificateMu sync.Mutex
+
 func loadOrCreateCertificate(dir string) (tls.Certificate, string, error) {
+	certificateMu.Lock()
+	defer certificateMu.Unlock()
 	certPath := filepath.Join(dir, certFile)
 	keyPath := filepath.Join(dir, keyFile)
 

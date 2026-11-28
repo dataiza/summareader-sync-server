@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -474,5 +475,30 @@ func TestConfiguredMismatchedPairIsAnError(t *testing.T) {
 	a, b := newMountedPair(t), newMountedPair(t)
 	if _, err := newCertSource(t.TempDir(), a.CertPath, b.KeyPath); err == nil {
 		t.Fatal("a certificate beside another pair's key was accepted")
+	}
+}
+
+// Card 1184: callers that arrive together on a server with no certificate yet
+// all get the one pair, not an error from the second create.
+func TestCertificateIsCreatedOnceUnderConcurrency(t *testing.T) {
+	dir := t.TempDir()
+	var wg sync.WaitGroup
+	prints := make([]string, 16)
+	errs := make([]error, 16)
+	for i := range prints {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_, prints[i], errs[i] = loadOrCreateCertificate(dir)
+		}()
+	}
+	wg.Wait()
+	for i := range prints {
+		if errs[i] != nil {
+			t.Fatalf("caller %d: %v", i, errs[i])
+		}
+		if prints[i] != prints[0] {
+			t.Fatalf("caller %d got another certificate", i)
+		}
 	}
 }

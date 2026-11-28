@@ -3,6 +3,10 @@
 The version a release is tagged with is the one in `version.go`, and the
 release workflow refuses to publish without a section here that names it.
 
+## Unreleased
+
+- **Two first pairing presses at once both get a code.** One of them could answer 500: both found no certificate yet, both made one, and the second write failed on the first's file. Creating the server's certificate is now one at a time.
+
 ## 2.5.0
 
 - **How full the disk is**: `/metrics` reports the database filesystem's size and free space (`summareader_server_disk_bytes`), the Grafana dashboard shows it as a *Disk used* gauge, and the chart can install a PrometheusRule that warns at 90% (`alerts.enabled`).
