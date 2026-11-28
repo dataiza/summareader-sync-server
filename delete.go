@@ -228,3 +228,25 @@ func receiptFor(app core.App, accountID string) (map[string]any, error) {
 		"replacement": account.GetBool("deleted_replacement"),
 	}, nil
 }
+
+// compactAfterWipe gives the deleted pages back to the disk.
+//
+// SQLite keeps a deleted page in the file for reuse, so a wiped library left
+// data.db at the size it had full (400 MB on the cluster, with nothing in
+// it), and the dashboard's On disk said so. VACUUM rewrites the file with
+// only what is left, which straight after a wipe is next to nothing, so it is
+// quick and needs little room; the checkpoint then cuts the write-ahead log,
+// which the delete itself had grown. Called while the wipe still refuses
+// uploads, so nothing queues behind the rewrite's lock.
+//
+// A failure is logged, not returned: the data is gone either way, and only
+// the file's size is at stake.
+func compactAfterWipe(app core.App) {
+	if err := app.Vacuum(); err != nil {
+		app.Logger().Error("could not compact after a wipe", "error", err)
+		return
+	}
+	if _, err := app.DB().NewQuery("PRAGMA wal_checkpoint(TRUNCATE)").Execute(); err != nil {
+		app.Logger().Error("could not trim the log after a wipe", "error", err)
+	}
+}

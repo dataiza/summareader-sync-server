@@ -245,8 +245,14 @@ server log before trusting either.</p>
         const total = p.entries_total + p.blobs_total;
         bar.value = total ? Math.min(1, (p.entries_removed + p.blobs_removed) / total) : 1;
         bar.hidden = false;
-        show($("wipe-result"), "Deleted " + p.entries_removed + " of " + count(p.entries_total, "entry", "entries") +
-          ", " + p.blobs_removed + " of " + count(p.blobs_total, "picture", "pictures") + ".");
+        if (p.compacting) {
+          // The rows are gone; the file is being rewritten without them.
+          bar.removeAttribute("value");
+          show($("wipe-result"), "Deleted. Compacting the database…");
+        } else {
+          show($("wipe-result"), "Deleted " + p.entries_removed + " of " + count(p.entries_total, "entry", "entries") +
+            ", " + p.blobs_removed + " of " + count(p.blobs_total, "picture", "pictures") + ".");
+        }
         await new Promise((resolve) => setTimeout(resolve, 500));
         continue;
       }

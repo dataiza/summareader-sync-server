@@ -338,7 +338,7 @@ and the operator token): devices stay paired, keep their own copies, and are
 told the library was emptied by "the server page". A device that still syncs
 uploads its library again, so it starts the server's copy over rather than
 making the data go away; turn sync off on a device whose copy should not come
-back. To remove the devices too, remove them in the table. The browser warns once about the
+back. To remove the devices too, remove them in the table. When the rows are gone the server compacts its database (`VACUUM`, then trims the write-ahead log), so the space goes back to the disk rather than staying in the file for reuse; the page says *Compacting the database…* meanwhile, and uploads stay refused until it ends. The browser warns once about the
 certificate: compare the fingerprint the page shows with the one in the
 server log before going on.
 

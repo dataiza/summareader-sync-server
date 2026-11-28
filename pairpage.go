@@ -253,13 +253,15 @@ type operatorWipeRequest struct {
 // How far the page's wipe has got. One for the whole server: the page empties
 // every library at once, and there is one page.
 type wipeProgress struct {
-	Running        bool   `json:"running"`
-	EntriesTotal   int    `json:"entries_total"`
-	EntriesRemoved int    `json:"entries_removed"`
-	BlobsTotal     int    `json:"blobs_total"`
-	BlobsRemoved   int    `json:"blobs_removed"`
-	Done           bool   `json:"done"`
-	Error          string `json:"error,omitempty"`
+	Running        bool `json:"running"`
+	EntriesTotal   int  `json:"entries_total"`
+	EntriesRemoved int  `json:"entries_removed"`
+	BlobsTotal     int  `json:"blobs_total"`
+	BlobsRemoved   int  `json:"blobs_removed"`
+	// Rewriting the file after the rows went; see compactAfterWipe.
+	Compacting bool   `json:"compacting,omitempty"`
+	Done       bool   `json:"done"`
+	Error      string `json:"error,omitempty"`
 }
 
 var (
@@ -349,23 +351,29 @@ func runOperatorWipe(app core.App, ids []string) {
 		operatorWipeMu.Unlock()
 	}
 	var failed error
-	for i, id := range ids {
+	for _, id := range ids {
 		_, err := wipeAccount(app, id, operatorWipeName, false, tally)
-		endWipe(id)
 		if err != nil {
 			app.Logger().Error("could not wipe", "account", id, "error", err)
 			failed = err
-			for _, rest := range ids[i+1:] {
-				endWipe(rest)
-			}
 			break
 		}
 		if err := recordEvent(app, id, eventWiped, "", operatorWipeName, "operator"); err != nil {
 			app.Logger().Error("could not record a wipe", "error", err)
 		}
 	}
+	if failed == nil {
+		operatorWipeMu.Lock()
+		operatorWipe.Compacting = true
+		operatorWipeMu.Unlock()
+		compactAfterWipe(app)
+	}
+	for _, id := range ids {
+		endWipe(id)
+	}
 	operatorWipeMu.Lock()
 	defer operatorWipeMu.Unlock()
+	operatorWipe.Compacting = false
 	operatorWipe.Running = false
 	operatorWipe.Done = true
 	if failed != nil {

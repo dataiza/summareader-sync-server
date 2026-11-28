@@ -2,12 +2,14 @@ package main
 
 import (
 	"encoding/json"
+	"github.com/pocketbase/pocketbase/core"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 	"time"
-
-	"github.com/pocketbase/pocketbase/core"
 )
 
 // waitForOperatorWipe follows the page's wipe to its end, as the page does.
@@ -187,5 +189,35 @@ func TestOperatorWipeProgressWantsTokenAndTLS(t *testing.T) {
 	event.Response = httptest.NewRecorder()
 	if apiStatus(handleOperatorWipeProgress(event)) != http.StatusNotFound {
 		t.Fatal("plain HTTP was served")
+	}
+}
+
+// After a wipe the file gives its space back. SQLite keeps deleted pages for
+// reuse, so without compacting, data.db stayed the size it had full.
+func TestAWipeGivesTheSpaceBack(t *testing.T) {
+	app, account := newTestApp(t)
+	body := strings.Repeat("ciphertext ", 2000) // ~22 KB an entry
+	for i := 0; i < 300; i++ {
+		if _, err := appendEntry(app, account, "d", body); err != nil {
+			t.Fatal(err)
+		}
+	}
+	size := func() int64 {
+		if _, err := app.DB().NewQuery("PRAGMA wal_checkpoint(TRUNCATE)").Execute(); err != nil {
+			t.Fatal(err)
+		}
+		info, err := os.Stat(filepath.Join(app.DataDir(), "data.db"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return info.Size()
+	}
+	full := size()
+	if _, err := wipeAccount(app, account, "Desktop", false, nil); err != nil {
+		t.Fatal(err)
+	}
+	compactAfterWipe(app)
+	if after := size(); after > full/4 {
+		t.Fatalf("data.db is %d bytes after the wipe, %d before: the space was not given back", after, full)
 	}
 }

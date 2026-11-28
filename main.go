@@ -887,6 +887,9 @@ func handleWipe(e *core.RequestEvent) error {
 		return wipeInProgress(e)
 	}
 	result, err := wipeAccount(e.App, accountID, body.DeviceName, body.Replacement, nil)
+	if err == nil {
+		compactAfterWipe(e.App)
+	}
 	endWipe(accountID)
 	if err != nil {
 		// Reports the partial result alongside the failure rather than a bare
