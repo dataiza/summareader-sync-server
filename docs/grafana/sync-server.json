@@ -284,6 +284,68 @@
       }
     },
     {
+      "id": 44,
+      "type": "stat",
+      "title": "On disk",
+      "description": "The database files, write-ahead log included: what the volume has to hold. More than the ciphertext, by indexes, free pages and PocketBase's own log.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 1,
+        "w": 3,
+        "h": 4
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "editorMode": "code",
+          "expr": "sum(summareader_server_database_bytes{job=~\"$server_job\"})",
+          "legendFormat": "bytes",
+          "range": true,
+          "instant": false,
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "thresholds"
+          },
+          "custom": {},
+          "unit": "bytes",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "area",
+        "justifyMode": "auto",
+        "textMode": "auto",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      }
+    },
+    {
       "id": 30,
       "type": "timeseries",
       "title": "Log growth",
@@ -293,9 +355,9 @@
         "uid": "${datasource}"
       },
       "gridPos": {
-        "x": 12,
+        "x": 15,
         "y": 1,
-        "w": 12,
+        "w": 9,
         "h": 4
       },
       "targets": [
@@ -354,7 +416,7 @@
       "gridPos": {
         "x": 0,
         "y": 5,
-        "w": 12,
+        "w": 8,
         "h": 6
       },
       "targets": [
@@ -403,6 +465,78 @@
       }
     },
     {
+      "id": 45,
+      "type": "timeseries",
+      "title": "Size",
+      "description": "Ciphertext held against the files on disk. A gap that keeps widening is the database not giving space back after deletes.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "x": 8,
+        "y": 5,
+        "w": 8,
+        "h": 6
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "editorMode": "code",
+          "expr": "sum(summareader_server_stored_bytes{job=~\"$server_job\"})",
+          "legendFormat": "ciphertext",
+          "range": true,
+          "instant": false,
+          "refId": "A"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "editorMode": "code",
+          "expr": "sum by (file) (summareader_server_database_bytes{job=~\"$server_job\"})",
+          "legendFormat": "on disk: {{file}}",
+          "range": true,
+          "instant": false,
+          "refId": "B"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "fillOpacity": 8,
+            "showPoints": "never",
+            "spanNulls": true
+          },
+          "unit": "bytes"
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true,
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
       "id": 32,
       "type": "timeseries",
       "title": "Uptime",
@@ -412,9 +546,9 @@
         "uid": "${datasource}"
       },
       "gridPos": {
-        "x": 12,
+        "x": 16,
         "y": 5,
-        "w": 12,
+        "w": 8,
         "h": 6
       },
       "targets": [

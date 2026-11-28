@@ -690,7 +690,8 @@ SUMMAREADER_METRICS_TOKEN=$(openssl rand -hex 24) ./summareader-sync serve
 
 Accounts, devices, log entries, blobs, bytes held — in total and per account,
 because "the server is full" is never the useful form of that question. Plus
-memory, goroutines and uptime.
+the database files' size on disk (`summareader_server_database_bytes`, by
+file, write-ahead log included), CPU, memory, goroutines and uptime.
 
 `docs/grafana/sync-server.json` is a Grafana dashboard for them: what
 the server holds, how fast the log grows, which account grew, and whether the

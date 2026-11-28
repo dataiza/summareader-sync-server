@@ -5,6 +5,7 @@ release workflow refuses to publish without a section here that names it.
 
 ## Unreleased
 
+- **The database's size on disk** in `/metrics` (`summareader_server_database_bytes`, by file, write-ahead log included), and on the Grafana dashboard: an *On disk* figure beside *Ciphertext held*, and a *Size* panel with both over time.
 - **Add another device** under a shown pairing code goes back to the form, so pairing several devices needs no reload. The shown code is cleared from the page.
 - **Delete synced data is folded away** until its heading is clicked.
 - **`process_cpu_seconds_total` in `/metrics`**, so the Grafana dashboard's CPU panel has data. CPU time is read from the system (getrusage, or GetProcessTimes on Windows).

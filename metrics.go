@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"os"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"time"
@@ -100,6 +101,23 @@ func handleMetrics(e *core.RequestEvent) error {
 			"When the database counts were last computed.", "gauge",
 			map[string]float64{"": float64(stats.ComputedAt.Unix())})
 	}
+
+	// The database files as they sit on disk, write-ahead log included. Not
+	// the same number as stored_bytes: that is the ciphertext the devices
+	// sent, this is what the volume has to hold, indexes and free pages and
+	// PocketBase's own log database with it.
+	onDisk := map[string]float64{}
+	for _, name := range []string{"data", "auxiliary"} {
+		var size int64
+		for _, suffix := range []string{".db", ".db-wal", ".db-shm"} {
+			if info, err := os.Stat(filepath.Join(e.App.DataDir(), name+suffix)); err == nil {
+				size += info.Size()
+			}
+		}
+		onDisk[`{file="`+name+`"}`] = float64(size)
+	}
+	metric("summareader_server_database_bytes",
+		"Size of the database files on disk, write-ahead log included.", "gauge", onDisk)
 
 	// The process. Standard names, because every dashboard written for a Go
 	// service expects these spellings.
