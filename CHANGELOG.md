@@ -3,8 +3,9 @@
 The version a release is tagged with is the one in `version.go`, and the
 release workflow refuses to publish without a section here that names it.
 
-## Unreleased
+## 2.3.1
 
+- **Chart: memory limit 512Mi**, up from 256Mi. The request stays at 64Mi; the server idles near 40 MB, and the limit is headroom for a wipe or a large library arriving at once.
 - **Deleting synced data no longer runs the server out of memory.** The wipe loaded every entry to delete it one at a time; on a library of 96,000 entries that passed the chart's 256 MiB limit, the server was killed halfway, the page said the server did not answer, and nothing was deleted. It is now one SQL delete per table: a 60,000-entry library peaks at 101 MB instead of 327 MB. The same wipe serves a device's own Delete everything.
 - **The page's tab is called "SummaReader Sync"**, not "Pair a device".
 

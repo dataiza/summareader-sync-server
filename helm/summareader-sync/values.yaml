@@ -43,4 +43,4 @@ resources:
     cpu: 20m
     memory: 64Mi
   limits:
-    memory: 256Mi
+    memory: 512Mi  # it idles near 40 MB; this is headroom for a wipe or a large library arriving at once
