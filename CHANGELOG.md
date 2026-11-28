@@ -3,7 +3,7 @@
 The version a release is tagged with is the one in `version.go`, and the
 release workflow refuses to publish without a section here that names it.
 
-## Unreleased
+## 2.2.0
 
 - **The pairing page stays logged in across reloads.** The operator password is kept in the browser until **Log out** or until the page has gone unused for an hour; a tab left open logs itself out when the hour passes. `pair_idle_minutes` (`SUMMAREADER_PAIR_IDLE_MINUTES`, chart value `operatorToken.idleMinutes`) changes the hour.
 - **Devices as a table.** The page uses the width of the window, and the device list has columns: name, status, last seen, build, entries, and the actions.
