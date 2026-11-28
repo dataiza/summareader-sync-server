@@ -152,3 +152,29 @@ func TestChartRenders(t *testing.T) {
 		t.Errorf("missing secret name should fail with the required message, got err=%v\n%s", err, out)
 	}
 }
+
+// The disk alert is opt-in: a cluster without the Prometheus Operator has no
+// PrometheusRule kind, and rendering one there fails the install.
+func TestChartDiskAlertIsOptIn(t *testing.T) {
+	if _, err := exec.LookPath("helm"); err != nil {
+		t.Skip("helm not installed")
+	}
+	base := []string{"--set", "operatorToken.secretName=s"}
+	out, err := helmTemplate(t, base...)
+	if err != nil {
+		t.Fatalf("helm template: %v\n%s", err, out)
+	}
+	if strings.Contains(out, "PrometheusRule") {
+		t.Fatal("a PrometheusRule renders by default")
+	}
+	out, err = helmTemplate(t, append(base, "--set", "alerts.enabled=true")...)
+	if err != nil {
+		t.Fatalf("helm template: %v\n%s", err, out)
+	}
+	for _, want := range []string{"kind: PrometheusRule", "SummaReaderSyncDiskFilling",
+		`summareader_server_disk_bytes{`, "> 0.9", "for: 10m"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("alert render lacks %q", want)
+		}
+	}
+}

@@ -492,6 +492,7 @@ helm install sync helm/summareader-sync \
 | `name` | empty | `SUMMAREADER_NAME`: the name devices discover; empty leaves PocketBase's default, "Acme" |
 | `operatorToken.secretName` | required | Secret, key `operator-token`: the [`/pair` password](#pairing-from-a-browser) |
 | `operatorToken.idleMinutes` | `60` | `SUMMAREADER_PAIR_IDLE_MINUTES`: minutes the pairing page stays logged in unused |
+| `alerts.enabled` | `false` | a PrometheusRule, `SummaReaderSyncDiskFilling`: a warning when the database's filesystem is fuller than `alerts.diskUsedRatio` (`0.9`) for `alerts.for` (`10m`). Needs the Prometheus Operator and a scrape of `/metrics`; `alerts.labels` adds labels for a `ruleSelector` |
 | `metricsToken.secretName` | empty | Secret, key `metrics-token`; empty leaves `/metrics` off |
 | `persistence.size`, `.storageClass` | `5Gi`, cluster default | the database volume, kept on uninstall. Pictures are most of it: one library of 90,000 articles holds about 1.5 GB of them. Raising it grows a bound volume in place where the storage class allows expansion; it cannot be lowered |
 | `resources` | requests 20m CPU and 64Mi, limit 512Mi | the server idles near 40 MB; the limit is headroom for deleting or receiving a large library at once |
@@ -690,7 +691,8 @@ SUMMAREADER_METRICS_TOKEN=$(openssl rand -hex 24) ./summareader-sync serve
 
 Accounts, devices, log entries, blobs, bytes held — in total and per account,
 because "the server is full" is never the useful form of that question. Plus
-the version (`summareader_server_build_info`, a label on a constant 1), the database files' size on disk (`summareader_server_database_bytes`, by
+the version (`summareader_server_build_info`, a label on a constant 1), the filesystem's size and free space (`summareader_server_disk_bytes`,
+`kind="total"|"free"`; not on Windows), the database files' size on disk (`summareader_server_database_bytes`, by
 file, write-ahead log included), CPU, memory, goroutines and uptime.
 
 `docs/grafana/sync-server.json` is a Grafana dashboard for them: what

@@ -1,0 +1,29 @@
+{{- if .Values.alerts.enabled }}
+# Needs the Prometheus Operator's CRDs, and a scrape of /metrics (metricsToken
+# set, and a ServiceMonitor or similar). Matched by namespace rather than job,
+# so it does not depend on what the scrape calls the job.
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: {{ .Chart.Name }}
+  labels:
+    {{- include "summareader-sync.labels" . | nindent 4 }}
+    {{- with .Values.alerts.labels }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+spec:
+  groups:
+    - name: summareader-sync
+      rules:
+        - alert: SummaReaderSyncDiskFilling
+          expr: |
+            1 - summareader_server_disk_bytes{namespace="{{ .Release.Namespace }}",kind="free"}
+              / summareader_server_disk_bytes{namespace="{{ .Release.Namespace }}",kind="total"}
+              > {{ .Values.alerts.diskUsedRatio }}
+          for: {{ .Values.alerts.for }}
+          labels:
+            severity: warning
+          annotations:
+            summary: "summareader-sync disk above {{ mulf .Values.alerts.diskUsedRatio 100 | int }}% full"
+            description: "{{ "{{" }} $value | humanizePercentage {{ "}}" }} of the volume holding the sync server's database is used in {{ .Release.Namespace }}. Raise persistence.size; it grows in place where the storage class allows expansion."
+{{- end }}

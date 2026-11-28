@@ -125,6 +125,13 @@ func handleMetrics(e *core.RequestEvent) error {
 	runtime.ReadMemStats(&mem)
 	metric("process_resident_memory_bytes", "Memory this process is holding.",
 		"gauge", map[string]float64{"": float64(mem.Sys)})
+	// The filesystem the database lives on: what an alert on a filling disk
+	// needs, on any host rather than only where Kubernetes reports volumes.
+	if total, free, ok := diskSpace(e.App.DataDir()); ok {
+		metric("summareader_server_disk_bytes",
+			"The filesystem holding the database: its size, and the space still free.",
+			"gauge", map[string]float64{`{kind="total"}`: total, `{kind="free"}`: free})
+	}
 	if cpu, ok := cpuSeconds(); ok {
 		metric("process_cpu_seconds_total", "CPU time this process has used, user and system.",
 			"counter", map[string]float64{"": cpu})

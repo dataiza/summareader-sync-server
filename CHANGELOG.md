@@ -5,6 +5,7 @@ release workflow refuses to publish without a section here that names it.
 
 ## Unreleased
 
+- **How full the disk is**: `/metrics` reports the database filesystem's size and free space (`summareader_server_disk_bytes`), the Grafana dashboard shows it as a *Disk used* gauge, and the chart can install a PrometheusRule that warns at 90% (`alerts.enabled`).
 - **Chart: volume 5Gi by default**, up from 1Gi. A library of about 90,000 articles holds some 1.5 GB of pictures, which a 1Gi volume cannot take.
 
 ## 2.4.0

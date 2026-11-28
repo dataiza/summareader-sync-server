@@ -74,6 +74,8 @@ func TestMetricsCountWhatIsHeld(t *testing.T) {
 		"# TYPE process_cpu_seconds_total counter",
 		`summareader_server_database_bytes{file="data"}`,
 		`summareader_server_build_info{version="` + version + `"} 1`,
+		`summareader_server_disk_bytes{kind="total"}`,
+		`summareader_server_disk_bytes{kind="free"}`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("missing %q in:\n%s", want, body)

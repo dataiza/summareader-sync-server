@@ -407,10 +407,10 @@
       }
     },
     {
-      "id": 30,
-      "type": "timeseries",
-      "title": "Log growth",
-      "description": "Entries appended per second. The log is append-only, so this only ever goes up.",
+      "id": 47,
+      "type": "gauge",
+      "title": "Disk used",
+      "description": "How full the filesystem holding the database is. The chart's alert fires at 90%.",
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -420,6 +420,78 @@
         "y": 1,
         "w": 6,
         "h": 4
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "editorMode": "code",
+          "expr": "max(1 - summareader_server_disk_bytes{job=~\"$server_job\",kind=\"free\"} / summareader_server_disk_bytes{job=~\"$server_job\",kind=\"total\"})",
+          "legendFormat": "bytes",
+          "range": true,
+          "instant": false,
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "thresholds"
+          },
+          "custom": {},
+          "unit": "percentunit",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 0.8
+              },
+              {
+                "color": "red",
+                "value": 0.9
+              }
+            ]
+          },
+          "min": 0,
+          "max": 1,
+          "decimals": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "showThresholdLabels": false,
+        "showThresholdMarkers": true,
+        "orientation": "auto"
+      }
+    },
+    {
+      "id": 30,
+      "type": "timeseries",
+      "title": "Log growth",
+      "description": "Entries appended per second. The log is append-only, so this only ever goes up.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 5,
+        "w": 6,
+        "h": 6
       },
       "targets": [
         {
@@ -475,9 +547,9 @@
         "uid": "${datasource}"
       },
       "gridPos": {
-        "x": 0,
+        "x": 6,
         "y": 5,
-        "w": 8,
+        "w": 6,
         "h": 6
       },
       "targets": [
@@ -535,9 +607,9 @@
         "uid": "${datasource}"
       },
       "gridPos": {
-        "x": 8,
+        "x": 12,
         "y": 5,
-        "w": 8,
+        "w": 6,
         "h": 6
       },
       "targets": [
@@ -607,9 +679,9 @@
         "uid": "${datasource}"
       },
       "gridPos": {
-        "x": 16,
+        "x": 18,
         "y": 5,
-        "w": 8,
+        "w": 6,
         "h": 6
       },
       "targets": [
