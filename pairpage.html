@@ -65,11 +65,12 @@ server log before trusting either.</p>
 
 <section id="result" hidden>
   <p class="warn"><strong>This code is a live device token, shown once.</strong>
-  Anyone who scans it can sync with this server. Close the page when the device is paired.</p>
+  Anyone who scans it can sync with this server. When the device is paired, close the page or add the next one.</p>
   <div class="qr" id="qr"></div>
   <p id="fingerprint-line">Fingerprint: <code id="fingerprint"></code></p>
   <label for="payload">As text</label>
   <textarea id="payload" rows="5" readonly></textarea>
+  <button id="another" type="button">Add another device</button>
 </section>
 
 <section id="devices" hidden>
@@ -267,6 +268,18 @@ server log before trusting either.</p>
     $("pair").hidden = true;
     $("result").hidden = false;
     loadDevices();
+  });
+
+  // Back to the form, with the shown code wiped from the page: it is a live
+  // token, and the next device gets its own.
+  $("another").addEventListener("click", () => {
+    $("qr").replaceChildren();
+    $("payload").value = "";
+    $("label").value = "";
+    $("pair-button").textContent = "Add a device";
+    $("result").hidden = true;
+    $("pair").hidden = false;
+    $("label").focus();
   });
 </script>
 </body>

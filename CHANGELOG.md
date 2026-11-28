@@ -5,6 +5,7 @@ release workflow refuses to publish without a section here that names it.
 
 ## Unreleased
 
+- **Add another device** under a shown pairing code goes back to the form, so pairing several devices needs no reload. The shown code is cleared from the page.
 - **Delete synced data is folded away** until its heading is clicked.
 - **`process_cpu_seconds_total` in `/metrics`**, so the Grafana dashboard's CPU panel has data. CPU time is read from the system (getrusage, or GetProcessTimes on Windows).
 
