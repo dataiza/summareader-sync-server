@@ -35,6 +35,8 @@
   #logout { width: auto; float: right; padding: .3rem .7rem; margin-top: 1.4rem;
             background: transparent; color: var(--accent); border: 1px solid var(--line); }
   #danger { margin-top: 2.5rem; border-top: 1px solid var(--line); max-width: 32rem; }
+  /* Folded by default: a native <details>, so it opens with the keyboard too. */
+  #danger summary { cursor: pointer; font-size: 1.5em; font-weight: bold; margin: .83em 0; }
   #wipe-button { background: var(--warn); }
   [hidden] { display: none; }
 </style>
@@ -82,15 +84,15 @@ server log before trusting either.</p>
   </div>
 </section>
 
-<section id="danger" hidden>
-  <h2>Delete synced data</h2>
+<details id="danger" hidden>
+  <summary>Delete synced data</summary>
   <p class="muted">Empties the library on this server: every synced entry and picture.
   Devices stay paired and keep their own copies, and each is told the library was emptied.
   A device that still syncs uploads its library again, so turn sync off on any device
   whose copy should not come back.</p>
   <button id="wipe-button" type="button">Delete synced data…</button>
   <p id="wipe-result" hidden></p>
-</section>
+</details>
 
 <script>
   // The password is kept in this browser so a reload does not ask again,

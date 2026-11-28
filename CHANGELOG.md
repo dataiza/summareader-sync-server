@@ -5,6 +5,7 @@ release workflow refuses to publish without a section here that names it.
 
 ## Unreleased
 
+- **Delete synced data is folded away** until its heading is clicked.
 - **`process_cpu_seconds_total` in `/metrics`**, so the Grafana dashboard's CPU panel has data. CPU time is read from the system (getrusage, or GetProcessTimes on Windows).
 
 ## 2.3.1
