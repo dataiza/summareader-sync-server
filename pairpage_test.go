@@ -474,15 +474,15 @@ func TestOperatorWipeEmptiesTheLibraryAndKeepsTheDevices(t *testing.T) {
 	}
 
 	recorder, err := callPairing(t, app, handleOperatorWipe, http.MethodPost, "h", "op", `{"confirm":"delete"}`)
-	if err != nil || recorder.Code != http.StatusOK {
+	if err != nil || recorder.Code != http.StatusAccepted {
 		t.Fatalf("wipe: %v %d %s", err, recorder.Code, recorder.Body.String())
 	}
-	var total struct {
-		Entries int `json:"entries_removed"`
-		Blobs   int `json:"blobs_removed"`
-	}
-	if err := json.Unmarshal(recorder.Body.Bytes(), &total); err != nil || total.Entries != 3 || total.Blobs != 1 {
+	var started wipeProgress
+	if err := json.Unmarshal(recorder.Body.Bytes(), &started); err != nil || started.EntriesTotal != 3 || started.BlobsTotal != 1 {
 		t.Fatalf("answer %s", recorder.Body.String())
+	}
+	if end := waitForOperatorWipe(t, app); end.EntriesRemoved != 3 || end.BlobsRemoved != 1 || end.Error != "" {
+		t.Fatalf("ended as %+v", end)
 	}
 	if n, _ := countForAccount(app, collEntries, first.AccountID); n != 0 {
 		t.Fatal("entries remain")

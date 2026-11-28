@@ -436,6 +436,7 @@ func registerRoutes(e *core.ServeEvent) {
 	e.Router.POST("/operator/remove", handleOperatorRemove)
 	e.Router.POST("/operator/enroll", handleOperatorEnroll)
 	e.Router.POST("/operator/wipe", handleOperatorWipe)
+	e.Router.GET("/operator/wipe", handleOperatorWipeProgress)
 
 	// Pairing from a browser where there is no console; see pairpage.go.
 	// The page: no auth of its own, off when no operator token is set.
@@ -559,6 +560,11 @@ func handleAppend(e *core.RequestEvent) error {
 		return authFailed(e, err)
 	}
 
+	// Not between a wipe's batches; see wipeInProgress.
+	if wipeRunning(accountID) {
+		return wipeInProgress(e)
+	}
+
 	var body appendRequest
 	if err := e.BindBody(&body); err != nil || body.Payload == "" {
 		return e.JSON(http.StatusBadRequest, map[string]string{
@@ -614,6 +620,11 @@ func handleAppendBatch(e *core.RequestEvent) error {
 	accountID, deviceID, err := authenticate(e)
 	if err != nil {
 		return authFailed(e, err)
+	}
+
+	// Not between a wipe's batches; see wipeInProgress.
+	if wipeRunning(accountID) {
+		return wipeInProgress(e)
 	}
 
 	var body appendBatchRequest
@@ -700,6 +711,11 @@ func handlePutBlob(e *core.RequestEvent) error {
 	accountID, _, err := authenticate(e)
 	if err != nil {
 		return authFailed(e, err)
+	}
+
+	// Not between a wipe's batches; see wipeInProgress.
+	if wipeRunning(accountID) {
+		return wipeInProgress(e)
 	}
 
 	name := e.Request.PathValue("name")
@@ -865,7 +881,13 @@ func handleWipe(e *core.RequestEvent) error {
 		})
 	}
 
-	result, err := wipeAccount(e.App, accountID, body.DeviceName, body.Replacement)
+	// One wipe of an account at a time, whoever asked for it. 503 for the
+	// same reason uploads get it: try again shortly, not never.
+	if !beginWipe(accountID) {
+		return wipeInProgress(e)
+	}
+	result, err := wipeAccount(e.App, accountID, body.DeviceName, body.Replacement, nil)
+	endWipe(accountID)
 	if err != nil {
 		// Reports the partial result alongside the failure rather than a bare
 		// error: "we removed some of it" is actionable, "it failed" is not.

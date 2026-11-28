@@ -3,6 +3,10 @@
 The version a release is tagged with is the one in `version.go`, and the
 release workflow refuses to publish without a section here that names it.
 
+## Unreleased
+
+- **Delete synced data shows its progress.** The server page's wipe runs in the background and deletes a few thousand rows at a time, so the page shows a bar and "Deleted N of M entries, K of L pictures" instead of one long "Deleting…", and a reload finds it again. `POST /operator/wipe` now answers 202 with the totals, a second one while it runs answers 409, and `GET /operator/wipe` gives the progress. Uploads to a library being emptied answer 503 until it is done; a device's own `/wipe` deletes in batches too. A server stopped halfway leaves the library partly emptied with no receipt, and deleting again finishes it.
+
 ## 2.5.1
 
 - **The disk alert and the Disk used gauge work.** Their query divided free by total across a label the two sides differ in, so it matched nothing: the gauge stayed empty and the alert could never fire. Both now divide `ignoring(kind)`.

@@ -342,6 +342,14 @@ back. To remove the devices too, remove them in the table. The browser warns onc
 certificate: compare the fingerprint the page shows with the one in the
 server log before going on.
 
+The deletion runs on the server, a few thousand rows at a time, and the page
+shows how far it has got ("Deleted N of M entries, K of L pictures"); a reload
+picks the bar up again, and a second press while it runs starts nothing
+(`GET /operator/wipe` gives the same figures, on the same token). Uploads to a
+library being emptied are refused with 503 and the app sends them on its next
+sync. If the server stops halfway, the library is left partly emptied, with no
+receipt and its old counter: delete again to finish it.
+
 The page is off while `--insecure-http` is on. It answers only over TLS, so the
 token is never typed into a page that might have arrived in the clear, and
 under `--insecure-http` the server cannot tell the two apart.

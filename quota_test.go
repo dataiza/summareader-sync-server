@@ -122,7 +122,7 @@ func TestRoomFreedIsRoomReturned(t *testing.T) {
 		t.Fatalf("expected the account to be full, got %v", err)
 	}
 
-	if _, err := wipeAccount(app, account, "Desktop", false); err != nil {
+	if _, err := wipeAccount(app, account, "Desktop", false, nil); err != nil {
 		t.Fatal(err)
 	}
 

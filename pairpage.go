@@ -7,7 +7,9 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"sync"
 
+	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
 	qrcode "github.com/skip2/go-qrcode"
 )
@@ -248,6 +250,29 @@ type operatorWipeRequest struct {
 	Confirm string `json:"confirm"`
 }
 
+// How far the page's wipe has got. One for the whole server: the page empties
+// every library at once, and there is one page.
+type wipeProgress struct {
+	Running        bool   `json:"running"`
+	EntriesTotal   int    `json:"entries_total"`
+	EntriesRemoved int    `json:"entries_removed"`
+	BlobsTotal     int    `json:"blobs_total"`
+	BlobsRemoved   int    `json:"blobs_removed"`
+	Done           bool   `json:"done"`
+	Error          string `json:"error,omitempty"`
+}
+
+var (
+	operatorWipeMu sync.Mutex
+	operatorWipe   wipeProgress
+)
+
+func operatorWipeNow() wipeProgress {
+	operatorWipeMu.Lock()
+	defer operatorWipeMu.Unlock()
+	return operatorWipe
+}
+
 // handleOperatorWipe empties every library on the server, from the page.
 //
 // The same wipe a device asks for, so the devices read it the same way: they
@@ -258,6 +283,11 @@ type operatorWipeRequest struct {
 //
 // "confirm": "delete" is required as well as the token, so that nothing but a
 // person who read the page's warning sends it.
+//
+// It answers at once with what there is to delete and goes on in the
+// background; the page follows it on GET. A library of 96,000 entries takes
+// longer than a page should sit on one request, and longer than some proxies
+// let it. Card 1189.
 func handleOperatorWipe(e *core.RequestEvent) error {
 	noStore(e)
 	if plainHTTP(e) {
@@ -271,28 +301,92 @@ func handleOperatorWipe(e *core.RequestEvent) error {
 	if strings.TrimSpace(strings.ToLower(body.Confirm)) != "delete" {
 		return e.JSON(http.StatusBadRequest, map[string]string{"error": "not confirmed"})
 	}
+
+	// Held from the check to the start, so two clicks make one wipe.
+	operatorWipeMu.Lock()
+	defer operatorWipeMu.Unlock()
+	if operatorWipe.Running {
+		return e.JSON(http.StatusConflict, operatorWipe)
+	}
 	accounts := []*core.Record{}
 	if err := e.App.RecordQuery(collAccounts).All(&accounts); err != nil {
 		return e.JSON(http.StatusInternalServerError, map[string]string{"error": "unavailable"})
 	}
-	total := map[string]int{"entries_removed": 0, "blobs_removed": 0}
+	progress := wipeProgress{Running: true}
 	for _, account := range accounts {
-		result, err := wipeAccount(e.App, account.Id, operatorWipeName, false)
-		if result != nil {
-			total["entries_removed"] += result.EntriesRemoved
-			total["blobs_removed"] += result.BlobsRemoved
-		}
+		entries, err := e.App.CountRecords(collEntries, dbx.HashExp{"account": account.Id})
 		if err != nil {
-			e.App.Logger().Error("could not wipe", "account", account.Id, "error", err)
-			return e.JSON(http.StatusInternalServerError, map[string]any{
-				"error": "could not delete everything", "result": total,
-			})
+			return e.JSON(http.StatusInternalServerError, map[string]string{"error": "unavailable"})
 		}
-		if err := recordEvent(e.App, account.Id, eventWiped, "", operatorWipeName, "operator"); err != nil {
-			e.App.Logger().Error("could not record a wipe", "error", err)
+		blobs, err := e.App.CountRecords(collBlobs, dbx.HashExp{"account": account.Id})
+		if err != nil {
+			return e.JSON(http.StatusInternalServerError, map[string]string{"error": "unavailable"})
+		}
+		progress.EntriesTotal += int(entries)
+		progress.BlobsTotal += int(blobs)
+	}
+	ids := make([]string, 0, len(accounts))
+	for _, account := range accounts {
+		if !beginWipe(account.Id) {
+			// A device is emptying its own library this moment.
+			for _, id := range ids {
+				endWipe(id)
+			}
+			return e.JSON(http.StatusConflict, map[string]string{"error": "a deletion is already running"})
+		}
+		ids = append(ids, account.Id)
+	}
+	operatorWipe = progress
+	go runOperatorWipe(e.App, ids)
+	return e.JSON(http.StatusAccepted, progress)
+}
+
+func runOperatorWipe(app core.App, ids []string) {
+	tally := func(entries, blobs int) {
+		operatorWipeMu.Lock()
+		operatorWipe.EntriesRemoved += entries
+		operatorWipe.BlobsRemoved += blobs
+		operatorWipeMu.Unlock()
+	}
+	var failed error
+	for i, id := range ids {
+		_, err := wipeAccount(app, id, operatorWipeName, false, tally)
+		endWipe(id)
+		if err != nil {
+			app.Logger().Error("could not wipe", "account", id, "error", err)
+			failed = err
+			for _, rest := range ids[i+1:] {
+				endWipe(rest)
+			}
+			break
+		}
+		if err := recordEvent(app, id, eventWiped, "", operatorWipeName, "operator"); err != nil {
+			app.Logger().Error("could not record a wipe", "error", err)
 		}
 	}
-	e.App.Logger().Warn("library emptied from the server page",
-		"entries", total["entries_removed"], "blobs", total["blobs_removed"])
-	return e.JSON(http.StatusOK, total)
+	operatorWipeMu.Lock()
+	defer operatorWipeMu.Unlock()
+	operatorWipe.Running = false
+	operatorWipe.Done = true
+	if failed != nil {
+		// The database's own words go to the log, not to the page.
+		operatorWipe.Error = "could not delete everything"
+		return
+	}
+	app.Logger().Warn("library emptied from the server page",
+		"entries", operatorWipe.EntriesRemoved, "blobs", operatorWipe.BlobsRemoved)
+}
+
+// handleOperatorWipeProgress is what the page polls while a wipe runs, and
+// asks on load, so a reload halfway picks the bar up again. Counts only:
+// nothing about what the libraries hold.
+func handleOperatorWipeProgress(e *core.RequestEvent) error {
+	noStore(e)
+	if plainHTTP(e) {
+		return e.NotFoundError("", nil)
+	}
+	if ok, err := operatorOK(e); !ok {
+		return err
+	}
+	return e.JSON(http.StatusOK, operatorWipeNow())
 }

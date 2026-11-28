@@ -21,7 +21,7 @@ func TestWipeRemovesEverythingAndVerifies(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	result, err := wipeAccount(app, account, "Desktop", false)
+	result, err := wipeAccount(app, account, "Desktop", false, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -52,7 +52,7 @@ func TestWipeResetsTheCounter(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if _, err := wipeAccount(app, account, "Desktop", false); err != nil {
+	if _, err := wipeAccount(app, account, "Desktop", false, nil); err != nil {
 		t.Fatal(err)
 	}
 
@@ -73,7 +73,7 @@ func TestWipeLeavesAReceiptWithNoContent(t *testing.T) {
 	if _, err := appendEntry(app, account, "d", "something private"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := wipeAccount(app, account, "Paul's Desktop", false); err != nil {
+	if _, err := wipeAccount(app, account, "Paul's Desktop", false, nil); err != nil {
 		t.Fatal(err)
 	}
 
@@ -103,7 +103,7 @@ func TestReplacementReceiptSaysReplacedNotDeleted(t *testing.T) {
 	if _, err := appendEntry(app, account, "d", "x"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := wipeAccount(app, account, "Desktop", true); err != nil {
+	if _, err := wipeAccount(app, account, "Desktop", true, nil); err != nil {
 		t.Fatal(err)
 	}
 
@@ -151,7 +151,7 @@ func TestWipeDoesNotTouchOtherAccounts(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if _, err := wipeAccount(app, mine, "Desktop", false); err != nil {
+	if _, err := wipeAccount(app, mine, "Desktop", false, nil); err != nil {
 		t.Fatal(err)
 	}
 
@@ -169,7 +169,7 @@ func TestWipeDoesNotTouchOtherAccounts(t *testing.T) {
 
 func TestWipingAnEmptyAccountIsHarmless(t *testing.T) {
 	app, account := newTestApp(t)
-	result, err := wipeAccount(app, account, "Desktop", false)
+	result, err := wipeAccount(app, account, "Desktop", false, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

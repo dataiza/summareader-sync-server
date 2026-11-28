@@ -38,6 +38,8 @@
   /* Folded by default: a native <details>, so it opens with the keyboard too. */
   #danger summary { cursor: pointer; font-size: 1.5em; font-weight: bold; margin: .83em 0; }
   #wipe-button { background: var(--warn); }
+  #wipe-button:disabled { opacity: .5; cursor: default; }
+  #wipe-progress { width: 100%; }
   [hidden] { display: none; }
 </style>
 </head>
@@ -92,6 +94,7 @@ server log before trusting either.</p>
   A device that still syncs uploads its library again, so turn sync off on any device
   whose copy should not come back.</p>
   <button id="wipe-button" type="button">Delete synced data…</button>
+  <progress id="wipe-progress" max="1" value="0" hidden></progress>
   <p id="wipe-result" hidden></p>
 </details>
 
@@ -220,6 +223,51 @@ server log before trusting either.</p>
     $("devices").hidden = false;
     $("danger").hidden = false;
     loadDevices();
+    resumeWipe();
+  }
+
+  // The server deletes in the background and answers how far it has got, so
+  // the bar is the server's own count, and a reload halfway finds it again.
+  const count = (n, one, many) => n + " " + (n === 1 ? one : many);
+  let following = false;
+  async function followWipe() {
+    if (following) return;
+    following = true;
+    $("wipe-button").disabled = true;
+    const bar = $("wipe-progress");
+    for (;;) {
+      let response;
+      try { response = await api("GET", "/operator/wipe"); }
+      catch { show($("wipe-result"), "The server did not answer."); break; }
+      const p = await response.json().catch(() => null);
+      if (!response.ok || !p) { show($("wipe-result"), "The server said " + response.status + "."); break; }
+      if (p.running) {
+        const total = p.entries_total + p.blobs_total;
+        bar.value = total ? Math.min(1, (p.entries_removed + p.blobs_removed) / total) : 1;
+        bar.hidden = false;
+        show($("wipe-result"), "Deleted " + p.entries_removed + " of " + count(p.entries_total, "entry", "entries") +
+          ", " + p.blobs_removed + " of " + count(p.blobs_total, "picture", "pictures") + ".");
+        await new Promise((resolve) => setTimeout(resolve, 500));
+        continue;
+      }
+      // Not running and not done: the server restarted under it.
+      if (!p.done) show($("wipe-result"), "The deletion stopped before it finished. Delete again to finish it.");
+      else if (p.error) show($("wipe-result"), p.error);
+      else show($("wipe-result"), "Deleted " + count(p.entries_removed, "entry", "entries") + " and " + count(p.blobs_removed, "picture", "pictures") + ".");
+      loadDevices();
+      break;
+    }
+    bar.hidden = true;
+    $("wipe-button").disabled = false;
+    following = false;
+  }
+
+  // On entering the page: a wipe started before a reload, or from another tab.
+  async function resumeWipe() {
+    let response;
+    try { response = await api("GET", "/operator/wipe"); } catch { return; }
+    const p = await response.json().catch(() => null);
+    if (response.ok && p && p.running) { $("danger").open = true; followWipe(); }
   }
 
   $("wipe-button").addEventListener("click", async () => {
@@ -231,10 +279,9 @@ server log before trusting either.</p>
     try { response = await api("POST", "/operator/wipe", { confirm: word }); }
     catch { return show($("wipe-result"), "The server did not answer."); }
     const answer = await response.json().catch(() => ({}));
-    if (!response.ok) return show($("wipe-result"), answer.error || "The server said " + response.status + ".");
-    const count = (n, one, many) => n + " " + (n === 1 ? one : many);
-    show($("wipe-result"), "Deleted " + count(answer.entries_removed, "entry", "entries") + " and " + count(answer.blobs_removed, "picture", "pictures") + ".");
-    loadDevices();
+    // 409 is a wipe already running: follow that one rather than start another.
+    if (!response.ok && !answer.running) return show($("wipe-result"), answer.error || "The server said " + response.status + ".");
+    followWipe();
   });
 
   $("login").addEventListener("submit", (event) => {
