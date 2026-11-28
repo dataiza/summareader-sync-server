@@ -1,7 +1,9 @@
 {{- if .Values.alerts.enabled }}
 # Needs the Prometheus Operator's CRDs, and a scrape of /metrics (metricsToken
 # set, and a ServiceMonitor or similar). Matched by namespace rather than job,
-# so it does not depend on what the scrape calls the job.
+# so it does not depend on what the scrape calls the job. ignoring(kind)
+# because the two sides differ in exactly that label, and without it the
+# division matches nothing and the alert can never fire.
 apiVersion: monitoring.coreos.com/v1
 kind: PrometheusRule
 metadata:
@@ -18,7 +20,7 @@ spec:
         - alert: SummaReaderSyncDiskFilling
           expr: |
             1 - summareader_server_disk_bytes{namespace="{{ .Release.Namespace }}",kind="free"}
-              / summareader_server_disk_bytes{namespace="{{ .Release.Namespace }}",kind="total"}
+              / ignoring(kind) summareader_server_disk_bytes{namespace="{{ .Release.Namespace }}",kind="total"}
               > {{ .Values.alerts.diskUsedRatio }}
           for: {{ .Values.alerts.for }}
           labels:

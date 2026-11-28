@@ -428,7 +428,7 @@
             "uid": "${datasource}"
           },
           "editorMode": "code",
-          "expr": "max(1 - summareader_server_disk_bytes{job=~\"$server_job\",kind=\"free\"} / summareader_server_disk_bytes{job=~\"$server_job\",kind=\"total\"})",
+          "expr": "max(1 - summareader_server_disk_bytes{job=~\"$server_job\",kind=\"free\"} / ignoring(kind) summareader_server_disk_bytes{job=~\"$server_job\",kind=\"total\"})",
           "legendFormat": "bytes",
           "range": true,
           "instant": false,

@@ -3,8 +3,9 @@
 The version a release is tagged with is the one in `version.go`, and the
 release workflow refuses to publish without a section here that names it.
 
-## Unreleased
+## 2.5.1
 
+- **The disk alert and the Disk used gauge work.** Their query divided free by total across a label the two sides differ in, so it matched nothing: the gauge stayed empty and the alert could never fire. Both now divide `ignoring(kind)`.
 - **Two first pairing presses at once both get a code.** One of them could answer 500: both found no certificate yet, both made one, and the second write failed on the first's file. Creating the server's certificate is now one at a time.
 
 ## 2.5.0

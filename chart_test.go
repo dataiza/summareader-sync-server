@@ -172,7 +172,7 @@ func TestChartDiskAlertIsOptIn(t *testing.T) {
 		t.Fatalf("helm template: %v\n%s", err, out)
 	}
 	for _, want := range []string{"kind: PrometheusRule", "SummaReaderSyncDiskFilling",
-		`summareader_server_disk_bytes{`, "> 0.9", "for: 10m"} {
+		`summareader_server_disk_bytes{`, "/ ignoring(kind) summareader_server_disk_bytes", "> 0.9", "for: 10m"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("alert render lacks %q", want)
 		}
