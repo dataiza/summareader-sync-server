@@ -37,31 +37,24 @@ func wipeAccount(app core.App, accountID, deviceName string, replacement bool) (
 	}
 
 	err := app.RunInTransaction(func(tx core.App) error {
-		entries := []*core.Record{}
-		if err := tx.RecordQuery(collEntries).
-			AndWhere(dbx.HashExp{"account": accountID}).
-			All(&entries); err != nil {
+		// One DELETE per table rather than loading each record to delete it:
+		// a library of 96,000 entries loaded at once was 77 MB of ciphertext
+		// held in memory, and the pod's 256 MiB limit killed the server
+		// halfway, every time. Nothing hooks a record's deletion here, so
+		// going past the record layer skips nothing.
+		removed, err := tx.DB().Delete(collEntries, dbx.HashExp{"account": accountID}).Execute()
+		if err != nil {
 			return err
 		}
-		for _, entry := range entries {
-			if err := tx.Delete(entry); err != nil {
-				return err
-			}
-		}
-		result.EntriesRemoved = len(entries)
+		n, _ := removed.RowsAffected()
+		result.EntriesRemoved = int(n)
 
-		blobs := []*core.Record{}
-		if err := tx.RecordQuery(collBlobs).
-			AndWhere(dbx.HashExp{"account": accountID}).
-			All(&blobs); err != nil {
+		removed, err = tx.DB().Delete(collBlobs, dbx.HashExp{"account": accountID}).Execute()
+		if err != nil {
 			return err
 		}
-		for _, blob := range blobs {
-			if err := tx.Delete(blob); err != nil {
-				return err
-			}
-		}
-		result.BlobsRemoved = len(blobs)
+		n, _ = removed.RowsAffected()
+		result.BlobsRemoved = int(n)
 
 		account, err := tx.FindRecordById(collAccounts, accountID)
 		if err != nil {
