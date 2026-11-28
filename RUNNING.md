@@ -493,7 +493,7 @@ helm install sync helm/summareader-sync \
 | `operatorToken.secretName` | required | Secret, key `operator-token`: the [`/pair` password](#pairing-from-a-browser) |
 | `operatorToken.idleMinutes` | `60` | `SUMMAREADER_PAIR_IDLE_MINUTES`: minutes the pairing page stays logged in unused |
 | `metricsToken.secretName` | empty | Secret, key `metrics-token`; empty leaves `/metrics` off |
-| `persistence.size`, `.storageClass` | `1Gi`, cluster default | the database volume, kept on uninstall |
+| `persistence.size`, `.storageClass` | `5Gi`, cluster default | the database volume, kept on uninstall. Pictures are most of it: one library of 90,000 articles holds about 1.5 GB of them. Raising it grows a bound volume in place where the storage class allows expansion; it cannot be lowered |
 | `resources` | requests 20m CPU and 64Mi, limit 512Mi | the server idles near 40 MB; the limit is headroom for deleting or receiving a large library at once |
 
 **`hostNetwork`.** Discovery is mDNS, which does not leave a pod network (see

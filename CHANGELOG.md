@@ -3,6 +3,10 @@
 The version a release is tagged with is the one in `version.go`, and the
 release workflow refuses to publish without a section here that names it.
 
+## Unreleased
+
+- **Chart: volume 5Gi by default**, up from 1Gi. A library of about 90,000 articles holds some 1.5 GB of pictures, which a 1Gi volume cannot take.
+
 ## 2.4.0
 
 - **The version in `/metrics`** as `summareader_server_build_info{version="…"} 1`, and a *Version* figure first on the Grafana dashboard.
