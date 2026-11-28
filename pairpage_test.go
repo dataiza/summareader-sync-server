@@ -426,3 +426,31 @@ func TestOperatorDevicesIsNotCached(t *testing.T) {
 		t.Fatalf("the list may be cached: %v", err)
 	}
 }
+
+// The page learns how long it may stay logged in from the state it already
+// asks for: an hour unless the operator set something else.
+func TestPairingStateCarriesTheIdleLimit(t *testing.T) {
+	app := emptyTestApp(t)
+	t.Setenv("SUMMAREADER_OPERATOR_TOKEN", "op")
+	idle := func() int {
+		recorder, err := callPairing(t, app, handlePairingState, http.MethodGet, "h", "op", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var state struct {
+			IdleMinutes int `json:"idle_minutes"`
+		}
+		if err := json.Unmarshal(recorder.Body.Bytes(), &state); err != nil {
+			t.Fatal(err)
+		}
+		return state.IdleMinutes
+	}
+	if got := idle(); got != 60 {
+		t.Fatalf("default idle limit is %d minutes, want 60", got)
+	}
+	settings.PairIdleMinutes = 15
+	t.Cleanup(func() { settings.PairIdleMinutes = 0 })
+	if got := idle(); got != 15 {
+		t.Fatalf("configured idle limit came back as %d, want 15", got)
+	}
+}

@@ -52,6 +52,7 @@ func TestChartRenders(t *testing.T) {
 		"hostNetwork: true", "dnsPolicy: ClusterFirstWithHostNet",
 		"lbipam.cilium.io/ips: 10.39.20.12", "coredns.io/hostname: summareader-sync",
 		"SUMMAREADER_ANNOUNCE_IP", "type: Recreate", "port: 443", "port: 8099",
+		"name: SUMMAREADER_PAIR_IDLE_MINUTES\n              value: \"60\"",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("default render lacks %q", want)

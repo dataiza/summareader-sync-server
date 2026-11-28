@@ -177,6 +177,7 @@ A server with no config file behaves exactly as it did before there was one.
 | `--no-announce` | `SUMMAREADER_NO_ANNOUNCE` | `no_announce` | do not advertise on the local network |
 | `--announce-ip` | `SUMMAREADER_ANNOUNCE_IP` | `announce_ip` | announce this IP instead of the machine's own (behind a load balancer) |
 | `--public-url` | `SUMMAREADER_PUBLIC_URL` | `public_url` | the address a pairing code carries, e.g. `https://sync.example:8099` |
+| — | `SUMMAREADER_PAIR_IDLE_MINUTES` | `pair_idle_minutes` | how long the pairing page stays logged in unused, in minutes; default 60 |
 | `--insecure-http` | `SUMMAREADER_INSECURE_HTTP` | `insecure_http` | also answer plain HTTP beside HTTPS on the same port, for apps not yet updated; one transition release |
 | `--supervisor-pid` | — | — | stop when that process is gone; the console passes its own pid so a killed window does not leave a server behind |
 | `--config` | `SUMMAREADER_CONFIG` | — | where the file itself is |
@@ -323,8 +324,12 @@ It is there only when an operator token is set (`SUMMAREADER_OPERATOR_TOKEN`
 or `operator_token`), and that token is the password the page asks for. It is the only thing guarding
 `/pair` and `/operator/*` on the LAN, so make it a long random token
 (`openssl rand -hex 24`), not a memorable password. The
-page holds nothing until it is typed, keeps it in memory only, and loads
-nothing from anywhere but the server itself. The browser warns once about the
+page holds nothing until it is typed, and loads nothing from anywhere but
+the server itself. Once typed, the password is kept in that browser, so a
+reload does not ask again, until **Log out** or until the page has gone unused
+for an hour (`SUMMAREADER_PAIR_IDLE_MINUTES` or `pair_idle_minutes`; the
+chart's `operatorToken.idleMinutes`). A tab left open logs itself out when
+the hour passes. Use a private window on a machine other people use. The browser warns once about the
 certificate: compare the fingerprint the page shows with the one in the
 server log before going on.
 
@@ -477,6 +482,7 @@ helm install sync helm/summareader-sync \
 | `publicURL` | empty | `SUMMAREADER_PUBLIC_URL`: the address a pairing QR carries; empty falls back to the request's `Host`; required with `tls.certManager` |
 | `name` | empty | `SUMMAREADER_NAME`: the name devices discover; empty leaves PocketBase's default, "Acme" |
 | `operatorToken.secretName` | required | Secret, key `operator-token`: the [`/pair` password](#pairing-from-a-browser) |
+| `operatorToken.idleMinutes` | `60` | `SUMMAREADER_PAIR_IDLE_MINUTES`: minutes the pairing page stays logged in unused |
 | `metricsToken.secretName` | empty | Secret, key `metrics-token`; empty leaves `/metrics` off |
 | `persistence.size`, `.storageClass` | `1Gi`, cluster default | the database volume, kept on uninstall |
 | `resources` | small requests, memory limit | |

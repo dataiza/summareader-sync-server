@@ -29,6 +29,7 @@ name: ""  # SUMMAREADER_NAME, what devices discover; empty leaves PocketBase's d
 
 operatorToken:
   secretName: ""  # required, an existing Secret with key operator-token; the chart never creates one. It is the /pair password.
+  idleMinutes: 60  # the pairing page stays logged in across reloads until Log out or this long unused
 
 metricsToken:
   secretName: ""  # optional, an existing Secret with key metrics-token; empty leaves /metrics off

@@ -73,6 +73,11 @@ type Config struct {
 	// hold a connection at all needs that, and "unset" and "off" have to be
 	// different answers.
 	HoldSeconds int `json:"hold_seconds,omitempty"`
+	// How long the pairing page stays logged in without being used, in
+	// minutes. Zero or less means [defaultPairIdle]. The page keeps the
+	// operator password in the browser so a reload does not ask again; this
+	// is how long a forgotten tab goes on holding it.
+	PairIdleMinutes int `json:"pair_idle_minutes,omitempty"`
 }
 
 // Precedence, everywhere below: command-line flag > environment variable >
@@ -207,6 +212,11 @@ func resolveConfig(args []string, getenv env) (Config, error) {
 	if v := strings.TrimSpace(getenv("SUMMAREADER_HOLD")); v != "" {
 		if n, err := strconv.Atoi(v); err == nil {
 			cfg.HoldSeconds = n
+		}
+	}
+	if v := strings.TrimSpace(getenv("SUMMAREADER_PAIR_IDLE_MINUTES")); v != "" {
+		if n, err := strconv.Atoi(v); err == nil {
+			cfg.PairIdleMinutes = n
 		}
 	}
 	return cfg, nil

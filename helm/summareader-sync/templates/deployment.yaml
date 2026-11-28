@@ -43,6 +43,8 @@ spec:
                 secretKeyRef:
                   name: {{ $secret | quote }}
                   key: operator-token
+            - name: SUMMAREADER_PAIR_IDLE_MINUTES
+              value: {{ .Values.operatorToken.idleMinutes | quote }}
             {{- with .Values.metricsToken.secretName }}
             - name: SUMMAREADER_METRICS_TOKEN
               valueFrom:

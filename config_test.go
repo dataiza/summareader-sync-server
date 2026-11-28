@@ -366,3 +366,12 @@ func TestTLSSettingsFromEnv(t *testing.T) {
 		t.Fatalf("environment did not win: %+v", cfg)
 	}
 }
+
+func TestPairIdleMinutesFromTheEnvironment(t *testing.T) {
+	cfg, err := resolveConfig([]string{"x", "serve"}, envOf(map[string]string{
+		"SUMMAREADER_PAIR_IDLE_MINUTES": " 20 ",
+	}))
+	if err != nil || cfg.PairIdleMinutes != 20 {
+		t.Fatalf("got %d, %v; want 20", cfg.PairIdleMinutes, err)
+	}
+}

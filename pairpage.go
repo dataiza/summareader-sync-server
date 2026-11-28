@@ -34,6 +34,17 @@ func noStore(e *core.RequestEvent) {
 // these routes answer as if absent unless the request came over TLS.
 func plainHTTP(e *core.RequestEvent) bool { return e.Request.TLS == nil }
 
+// An hour: long enough to pair a few devices with reloads in between, short
+// enough that a tab left open on a shared machine stops being a way in.
+const defaultPairIdle = 60
+
+func pairIdleMinutes() int {
+	if settings.PairIdleMinutes > 0 {
+		return settings.PairIdleMinutes
+	}
+	return defaultPairIdle
+}
+
 func handlePairPage(e *core.RequestEvent) error {
 	if operatorToken() == "" || plainHTTP(e) {
 		return e.NotFoundError("", nil)
@@ -60,7 +71,7 @@ func handlePairingState(e *core.RequestEvent) error {
 	if err != nil {
 		return e.JSON(http.StatusInternalServerError, map[string]string{"error": "unavailable"})
 	}
-	state := map[string]any{"libraries": libraries}
+	state := map[string]any{"libraries": libraries, "idle_minutes": pairIdleMinutes()}
 	fingerprint, err := pairingFingerprint(e)
 	if err != nil {
 		return e.JSON(http.StatusInternalServerError, map[string]string{"error": "unavailable"})

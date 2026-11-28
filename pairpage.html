@@ -10,7 +10,9 @@
     :root { --bg: #161616; --fg: #eee; --muted: #aaa; --line: #444; --warn: #f77; --accent: #7aa2ff; }
   }
   body { background: var(--bg); color: var(--fg); font: 16px/1.5 system-ui, sans-serif;
-         max-width: 32rem; margin: 0 auto; padding: 1rem; }
+         max-width: 60rem; margin: 0 auto; padding: 1rem; }
+  /* The forms and the code stay narrow enough to read; the device table gets the width. */
+  form, #result, #self-signed-note { max-width: 32rem; }
   input, button { font: inherit; padding: .6rem; border-radius: .4rem; border: 1px solid var(--line);
                   width: 100%; box-sizing: border-box; margin: .3rem 0; }
   input { background: var(--bg); color: var(--fg); }
@@ -22,13 +24,21 @@
   code, textarea { font-family: ui-monospace, monospace; word-break: break-all; }
   textarea { width: 100%; box-sizing: border-box; background: var(--bg); color: var(--fg);
              border: 1px solid var(--line); border-radius: .4rem; padding: .5rem; }
-  #device-list { list-style: none; padding: 0; }
-  #device-list li { border-top: 1px solid var(--line); padding: .5rem 0; }
-  #device-list button { width: auto; padding: .3rem .7rem; margin: .3rem .3rem 0 0; }
+  .table-wrap { overflow-x: auto; }
+  #device-table { width: 100%; border-collapse: collapse; }
+  #device-table th { text-align: left; font-weight: 600; color: var(--muted); font-size: .85rem;
+                     border-bottom: 1px solid var(--line); padding: .4rem .6rem; white-space: nowrap; }
+  #device-table td { border-bottom: 1px solid var(--line); padding: .5rem .6rem; vertical-align: middle; }
+  #device-table .num { text-align: right; font-variant-numeric: tabular-nums; }
+  #device-table td.actions { white-space: nowrap; text-align: right; }
+  #device-table button { width: auto; padding: .3rem .7rem; margin: 0 0 0 .3rem; }
+  #logout { width: auto; float: right; padding: .3rem .7rem; margin-top: 1.4rem;
+            background: transparent; color: var(--accent); border: 1px solid var(--line); }
   [hidden] { display: none; }
 </style>
 </head>
 <body>
+<button id="logout" type="button" hidden>Log out</button>
 <h1>Pair a device</h1>
 <p id="self-signed-note" class="muted" hidden>The browser warns once about this server's certificate, because no
 authority signed it. Compare the fingerprint shown here with the one in the
@@ -61,23 +71,50 @@ server log before trusting either.</p>
 <section id="devices" hidden>
   <h2>Devices</h2>
   <p id="devices-error" class="warn" hidden></p>
-  <ul id="device-list"></ul>
+  <p id="no-devices" class="muted" hidden>No devices yet.</p>
+  <div class="table-wrap">
+    <table id="device-table" hidden>
+      <thead><tr><th>Device</th><th>Status</th><th>Last seen</th><th>Build</th><th class="num">Entries</th><th></th></tr></thead>
+      <tbody id="device-list"></tbody>
+    </table>
+  </div>
 </section>
 
 <script>
-  // The password lives here and nowhere else: not in storage, not in the URL.
+  // The password is kept in this browser so a reload does not ask again,
+  // until Log out or until the page has gone unused for the server's idle
+  // limit (idle_minutes, an hour unless configured). Never in the URL.
   let password = "";
+  let idleMs = 0;
+  const KEY = "summareader-operator";
   const $ = (id) => document.getElementById(id);
+  const stored = () => { try { return JSON.parse(localStorage.getItem(KEY)); } catch { return null; } };
+  const keep = () => { try { localStorage.setItem(KEY, JSON.stringify({ password, idleMs, last: Date.now() })); } catch {} };
+  const forget = () => { try { localStorage.removeItem(KEY); } catch {} };
+  const expired = (s) => !s || !s.password || !(Date.now() - s.last < s.idleMs);
+  // Any use of the page counts as activity; it only refreshes a timestamp.
+  const touch = () => { if (password) keep(); };
+  function logout() {
+    forget();
+    password = "";
+    location.reload();
+  }
   // As the server log prints it, so the two read the same.
   const grouped = (hex) => hex.toUpperCase().match(/.{1,2}/g).join(":");
   const show = (el, text) => { el.textContent = text; el.hidden = !text; };
 
-  const api = (method, path, body) => fetch(path, {
-    method,
-    headers: { "Authorization": "Bearer " + password, "Content-Type": "application/json" },
-    body: body && JSON.stringify(body),
-    cache: "no-store",
-  });
+  const api = async (method, path, body) => {
+    const response = await fetch(path, {
+      method,
+      headers: { "Authorization": "Bearer " + password, "Content-Type": "application/json" },
+      body: body && JSON.stringify(body),
+      cache: "no-store",
+    });
+    // A password that stopped working (the token was changed) logs out
+    // rather than leaving every button failing with 401.
+    if (response.status === 401 && $("login").hidden && password) logout();
+    return response;
+  };
   const call = (method, body) => api(method, "/operator/pairing", body);
 
   // Each row is built with textContent, so a label is shown as the text it is
@@ -97,20 +134,29 @@ server log before trusting either.</p>
     if (!response.ok || !answer) { return show($("devices-error"), "The server said " + response.status + "."); }
     const list = $("device-list");
     list.replaceChildren();
-    if (answer.devices.length === 0) list.append(el("li", "No devices yet.", "muted"));
+    $("no-devices").hidden = answer.devices.length !== 0;
+    $("device-table").hidden = answer.devices.length === 0;
     for (const device of answer.devices) {
-      const row = el("li");
-      row.append(el("strong", device.label || "(no name)"));
-      if (device.revoked) row.append(" ", el("span", "Revoked", "warn"));
+      const row = el("tr");
+      const cell = (child, className) => {
+        const td = el("td", null, className);
+        td.append(child);
+        row.append(td);
+        return td;
+      };
+      cell(el("strong", device.label || "(no name)"));
+      cell(device.revoked ? el("span", "Revoked", "warn") : el("span", "Active"));
       const seen = device.last_seen ? new Date(device.last_seen.replace(" ", "T")).toLocaleString() : "never";
-      const details = ["Last seen " + seen, device.client || "build unknown",
-        device.entries + (device.entries === 1 ? " entry" : " entries")];
-      row.append(el("div", details.join(" · "), "muted"));
+      cell(el("span", seen, device.last_seen ? "" : "muted"));
+      cell(el("span", device.client || "unknown", device.client ? "" : "muted"));
+      cell(el("span", String(device.entries)), "num");
+      const actions = el("td", null, "actions");
+      row.append(actions);
       const button = (text, action) => {
         const b = el("button", text);
         b.type = "button";
         b.addEventListener("click", action);
-        row.append(b);
+        actions.append(b);
       };
       button("Rename", () => {
         const label = prompt("New name for this device", device.label);
@@ -136,17 +182,20 @@ server log before trusting either.</p>
     if (!response.ok) show($("devices-error"), answer.error || "The server said " + response.status + ".");
   }
 
-  $("login").addEventListener("submit", async (event) => {
-    event.preventDefault();
-    password = $("password").value;
+  // Asks the server who we are with the password in hand, and opens the page
+  // on success. Used by the form and by a reload that found a kept password.
+  async function enter() {
     show($("login-error"), "");
     let response;
     try { response = await call("GET"); } catch { return show($("login-error"), "The server did not answer."); }
-    if (response.status === 401) { password = ""; return show($("login-error"), "Wrong password."); }
+    if (response.status === 401) { password = ""; forget(); return show($("login-error"), "Wrong password."); }
     if (!response.ok) { password = ""; return show($("login-error"), "The server said " + response.status + "."); }
     const state = await response.json().catch(() => null);
     if (!state) { password = ""; return show($("login-error"), "The server said " + response.status + "."); }
+    idleMs = (state.idle_minutes || 60) * 60000;
+    keep();
     $("password").value = "";
+    $("logout").hidden = false;
     $("state-fingerprint-line").hidden = !state.fingerprint;
     $("self-signed-note").hidden = !state.fingerprint;
     if (state.fingerprint) $("state-fingerprint").textContent = grouped(state.fingerprint);
@@ -155,7 +204,22 @@ server log before trusting either.</p>
     $("pair").hidden = false;
     $("devices").hidden = false;
     loadDevices();
+  }
+
+  $("login").addEventListener("submit", (event) => {
+    event.preventDefault();
+    password = $("password").value;
+    enter();
   });
+  $("logout").addEventListener("click", logout);
+  document.addEventListener("click", touch);
+  document.addEventListener("keydown", touch);
+  // A tab left open is logged out when the limit passes, not only on reload.
+  setInterval(() => { if (password && expired(stored())) logout(); }, 30000);
+
+  const kept = stored();
+  if (expired(kept)) forget();
+  else { password = kept.password; enter(); }
 
   $("pair").addEventListener("submit", async (event) => {
     event.preventDefault();
