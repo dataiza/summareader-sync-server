@@ -677,6 +677,12 @@ Accounts, devices, log entries, blobs, bytes held — in total and per account,
 because "the server is full" is never the useful form of that question. Plus
 memory, goroutines and uptime.
 
+`docs/grafana/sync-server.json` is a Grafana dashboard for them: what
+the server holds, how fast the log grows, which account grew, and whether the
+process is up. It expects the job name `summareader-sync`, and the job is a
+dashboard variable, so a scrape that calls it something else picks its own
+from the dropdown.
+
 **The database counts are at most a minute old.** Counting reads the log, so
 the server does it in one pass at most once a minute, never two at once, and
 both `/overview` and `/metrics` answer from the last pass: a scraper polling
