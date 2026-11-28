@@ -240,3 +240,59 @@ func handleOperatorDevices(e *core.RequestEvent) error {
 	}
 	return e.JSON(http.StatusOK, map[string]any{"devices": out.Devices})
 }
+
+// Who emptied the library, as the receipt and the devices' notice name it.
+const operatorWipeName = "the server page"
+
+type operatorWipeRequest struct {
+	Confirm string `json:"confirm"`
+}
+
+// handleOperatorWipe empties every library on the server, from the page.
+//
+// The same wipe a device asks for, so the devices read it the same way: they
+// stay paired, each is told the library was emptied and by whom, and each
+// one that still syncs uploads what it holds again, since its stored cursor is
+// now past the log's end. That makes this a way to start the server's copy
+// over, not a way to make the data go away while devices still have it.
+//
+// "confirm": "delete" is required as well as the token, so that nothing but a
+// person who read the page's warning sends it.
+func handleOperatorWipe(e *core.RequestEvent) error {
+	noStore(e)
+	if plainHTTP(e) {
+		return e.NotFoundError("", nil)
+	}
+	if ok, err := operatorOK(e); !ok {
+		return err
+	}
+	var body operatorWipeRequest
+	_ = e.BindBody(&body)
+	if strings.TrimSpace(strings.ToLower(body.Confirm)) != "delete" {
+		return e.JSON(http.StatusBadRequest, map[string]string{"error": "not confirmed"})
+	}
+	accounts := []*core.Record{}
+	if err := e.App.RecordQuery(collAccounts).All(&accounts); err != nil {
+		return e.JSON(http.StatusInternalServerError, map[string]string{"error": "unavailable"})
+	}
+	total := map[string]int{"entries_removed": 0, "blobs_removed": 0}
+	for _, account := range accounts {
+		result, err := wipeAccount(e.App, account.Id, operatorWipeName, false)
+		if result != nil {
+			total["entries_removed"] += result.EntriesRemoved
+			total["blobs_removed"] += result.BlobsRemoved
+		}
+		if err != nil {
+			e.App.Logger().Error("could not wipe", "account", account.Id, "error", err)
+			return e.JSON(http.StatusInternalServerError, map[string]any{
+				"error": "could not delete everything", "result": total,
+			})
+		}
+		if err := recordEvent(e.App, account.Id, eventWiped, "", operatorWipeName, "operator"); err != nil {
+			e.App.Logger().Error("could not record a wipe", "error", err)
+		}
+	}
+	e.App.Logger().Warn("library emptied from the server page",
+		"entries", total["entries_removed"], "blobs", total["blobs_removed"])
+	return e.JSON(http.StatusOK, total)
+}

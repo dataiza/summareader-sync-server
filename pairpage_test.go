@@ -454,3 +454,86 @@ func TestPairingStateCarriesTheIdleLimit(t *testing.T) {
 		t.Fatalf("configured idle limit came back as %d, want 15", got)
 	}
 }
+
+// The page's Delete data: the library's log and pictures go, the devices and
+// the library itself stay, and every device is told who emptied it.
+func TestOperatorWipeEmptiesTheLibraryAndKeepsTheDevices(t *testing.T) {
+	app := emptyTestApp(t)
+	t.Setenv("SUMMAREADER_OPERATOR_TOKEN", "op")
+	first, err := createAccount(app, "My library", "Phone")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 3; i++ {
+		if _, err := appendEntry(app, first.AccountID, first.DeviceID, "ciphertext"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := putBlob(app, first.AccountID, "blob-a", "x"); err != nil {
+		t.Fatal(err)
+	}
+
+	recorder, err := callPairing(t, app, handleOperatorWipe, http.MethodPost, "h", "op", `{"confirm":"delete"}`)
+	if err != nil || recorder.Code != http.StatusOK {
+		t.Fatalf("wipe: %v %d %s", err, recorder.Code, recorder.Body.String())
+	}
+	var total struct {
+		Entries int `json:"entries_removed"`
+		Blobs   int `json:"blobs_removed"`
+	}
+	if err := json.Unmarshal(recorder.Body.Bytes(), &total); err != nil || total.Entries != 3 || total.Blobs != 1 {
+		t.Fatalf("answer %s", recorder.Body.String())
+	}
+	if n, _ := countForAccount(app, collEntries, first.AccountID); n != 0 {
+		t.Fatal("entries remain")
+	}
+	if _, err := app.FindRecordById(collDevices, first.DeviceID); err != nil {
+		t.Fatal("the device went with the data")
+	}
+	if _, err := app.FindRecordById(collAccounts, first.AccountID); err != nil {
+		t.Fatal("the library itself went")
+	}
+	events := []*core.Record{}
+	if err := app.RecordQuery(collEvents).All(&events); err != nil {
+		t.Fatal(err)
+	}
+	told := false
+	for _, ev := range events {
+		told = told || (ev.GetString("kind") == eventWiped && ev.GetString("label") == operatorWipeName)
+	}
+	if !told {
+		t.Fatal("no wipe event for the devices to read")
+	}
+}
+
+// Nothing goes without the word, the token, or TLS.
+func TestOperatorWipeWantsConfirmationTokenAndTLS(t *testing.T) {
+	app := emptyTestApp(t)
+	t.Setenv("SUMMAREADER_OPERATOR_TOKEN", "op")
+	first, err := createAccount(app, "My library", "Phone")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := appendEntry(app, first.AccountID, first.DeviceID, "ciphertext"); err != nil {
+		t.Fatal(err)
+	}
+	for _, body := range []string{``, `{}`, `{"confirm":"yes"}`} {
+		recorder, _ := callPairing(t, app, handleOperatorWipe, http.MethodPost, "h", "op", body)
+		if recorder.Code != http.StatusBadRequest {
+			t.Fatalf("body %q answered %d", body, recorder.Code)
+		}
+	}
+	if _, err := callPairing(t, app, handleOperatorWipe, http.MethodPost, "h", "wrong", `{"confirm":"delete"}`); apiStatus(err) != http.StatusUnauthorized {
+		t.Fatalf("a wrong token was let through: %v", err)
+	}
+	event := &core.RequestEvent{App: app}
+	event.Request = httptest.NewRequest(http.MethodPost, "/operator/wipe", strings.NewReader(`{"confirm":"delete"}`))
+	event.Request.Header.Set("Authorization", "Bearer op")
+	event.Response = httptest.NewRecorder()
+	if apiStatus(handleOperatorWipe(event)) != http.StatusNotFound {
+		t.Fatal("plain HTTP was served")
+	}
+	if n, _ := countForAccount(app, collEntries, first.AccountID); n != 1 {
+		t.Fatal("something was deleted by a refused request")
+	}
+}

@@ -329,7 +329,16 @@ the server itself. Once typed, the password is kept in that browser, so a
 reload does not ask again, until **Log out** or until the page has gone unused
 for an hour (`SUMMAREADER_PAIR_IDLE_MINUTES` or `pair_idle_minutes`; the
 chart's `operatorToken.idleMinutes`). A tab left open logs itself out when
-the hour passes. Use a private window on a machine other people use. The browser warns once about the
+the hour passes. Use a private window on a machine other people use.
+
+**Delete synced data**, at the bottom of the page, empties the library on the
+server — every entry and picture — after you type `delete`. It is the same
+wipe a device can ask for (`POST /operator/wipe` with `{"confirm":"delete"}`
+and the operator token): devices stay paired, keep their own copies, and are
+told the library was emptied by "the server page". A device that still syncs
+uploads its library again, so it starts the server's copy over rather than
+making the data go away; turn sync off on a device whose copy should not come
+back. To remove the devices too, remove them in the table. The browser warns once about the
 certificate: compare the fingerprint the page shows with the one in the
 server log before going on.
 

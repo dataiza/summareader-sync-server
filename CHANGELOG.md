@@ -3,6 +3,10 @@
 The version a release is tagged with is the one in `version.go`, and the
 release workflow refuses to publish without a section here that names it.
 
+## Unreleased
+
+- **Delete synced data from the pairing page.** A button at the bottom empties the library on the server after you type `delete`: every entry and picture goes, devices stay paired and are told who emptied it, and any device that still syncs uploads its library again. Also `POST /operator/wipe` with `{"confirm":"delete"}`.
+
 ## 2.2.0
 
 - **The pairing page stays logged in across reloads.** The operator password is kept in the browser until **Log out** or until the page has gone unused for an hour; a tab left open logs itself out when the hour passes. `pair_idle_minutes` (`SUMMAREADER_PAIR_IDLE_MINUTES`, chart value `operatorToken.idleMinutes`) changes the hour.

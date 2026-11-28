@@ -435,6 +435,7 @@ func registerRoutes(e *core.ServeEvent) {
 	e.Router.POST("/operator/resume", handleOperatorResume)
 	e.Router.POST("/operator/remove", handleOperatorRemove)
 	e.Router.POST("/operator/enroll", handleOperatorEnroll)
+	e.Router.POST("/operator/wipe", handleOperatorWipe)
 
 	// Pairing from a browser where there is no console; see pairpage.go.
 	// The page: no auth of its own, off when no operator token is set.

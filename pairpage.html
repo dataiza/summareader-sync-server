@@ -34,6 +34,8 @@
   #device-table button { width: auto; padding: .3rem .7rem; margin: 0 0 0 .3rem; }
   #logout { width: auto; float: right; padding: .3rem .7rem; margin-top: 1.4rem;
             background: transparent; color: var(--accent); border: 1px solid var(--line); }
+  #danger { margin-top: 2.5rem; border-top: 1px solid var(--line); max-width: 32rem; }
+  #wipe-button { background: var(--warn); }
   [hidden] { display: none; }
 </style>
 </head>
@@ -78,6 +80,16 @@ server log before trusting either.</p>
       <tbody id="device-list"></tbody>
     </table>
   </div>
+</section>
+
+<section id="danger" hidden>
+  <h2>Delete synced data</h2>
+  <p class="muted">Empties the library on this server: every synced entry and picture.
+  Devices stay paired and keep their own copies, and each is told the library was emptied.
+  A device that still syncs uploads its library again, so turn sync off on any device
+  whose copy should not come back.</p>
+  <button id="wipe-button" type="button">Delete synced data…</button>
+  <p id="wipe-result" hidden></p>
 </section>
 
 <script>
@@ -203,8 +215,24 @@ server log before trusting either.</p>
     $("login").hidden = true;
     $("pair").hidden = false;
     $("devices").hidden = false;
+    $("danger").hidden = false;
     loadDevices();
   }
+
+  $("wipe-button").addEventListener("click", async () => {
+    const word = prompt("This deletes every synced entry and picture on this server. It cannot be undone.\n\nType delete to confirm.");
+    if (word === null) return;
+    if (word.trim().toLowerCase() !== "delete") return show($("wipe-result"), "Not deleted: the word was not \u201cdelete\u201d.");
+    show($("wipe-result"), "Deleting…");
+    let response;
+    try { response = await api("POST", "/operator/wipe", { confirm: word }); }
+    catch { return show($("wipe-result"), "The server did not answer."); }
+    const answer = await response.json().catch(() => ({}));
+    if (!response.ok) return show($("wipe-result"), answer.error || "The server said " + response.status + ".");
+    const count = (n, one, many) => n + " " + (n === 1 ? one : many);
+    show($("wipe-result"), "Deleted " + count(answer.entries_removed, "entry", "entries") + " and " + count(answer.blobs_removed, "picture", "pictures") + ".");
+    loadDevices();
+  });
 
   $("login").addEventListener("submit", (event) => {
     event.preventDefault();
