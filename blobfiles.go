@@ -137,6 +137,11 @@ func blobRowExists(app core.App, accountID, name string) (bool, error) {
 	return n > 0, err
 }
 
+func blobAccountDirExists(app core.App, accountID string) bool {
+	_, err := os.Stat(filepath.Join(blobsDir(app), accountID))
+	return err == nil
+}
+
 // removeAccountBlobs removes the directory of an account's pictures. Called
 // after its rows are gone, never before.
 func removeAccountBlobs(app core.App, accountID string) error {
@@ -388,47 +393,118 @@ func startBlobUpkeep(app core.App) {
 // so no device could ever put the picture back, and every download of it
 // fails. Dropped, it answers 404 and the next upload stores it again.
 //
-// A batch of rows at a time, by rowid, as the move does, so a large library is
-// never in memory at once. Rows still holding their payload are not asked
-// about: they have no file yet and are served from the row. Nor are the rows
-// of an account being wiped, whose files go after its rows by design.
+// One account at a time, its rows a batch at a time by rowid, as the move
+// does, so a large library is never in memory at once. Rows still holding
+// their payload are not asked about: they have no file yet and are served from
+// the row. Nor are the rows of an account being wiped, whose files go after
+// its rows by design.
 //
 // Only a file that is not there, or is there at another size, counts. Any
 // other error reading it may pass, and the row is kept for the next check.
+//
+// A volume that lost one picture and a volume that came back without its
+// pictures look alike file by file, and dropping the rows in the second case
+// turns a restore that could still be finished into a loss: the files put back
+// later would match no row. So an account whose directory is gone, or whose
+// faulty rows are more than blobMissingShare of its rows and more than
+// blobMissingFloor, has nothing dropped; the run says so in the log, and
+// /metrics counts the rows held back until a run finds them fine again.
 func checkBlobFiles(app core.App) int {
-	dropped := 0
+	var accounts []struct {
+		Account string `db:"account"`
+		Rows    int    `db:"rows"`
+	}
+	err := app.DB().NewQuery(
+		"SELECT [[account]], COUNT(*) AS rows FROM " + collBlobs +
+			" WHERE octet_length([[payload]]) = 0 GROUP BY [[account]]",
+	).All(&accounts)
+	if err != nil {
+		app.Logger().Error("could not check the pictures against their files", "error", err)
+		return 0
+	}
+	dropped, held := 0, 0
+	for _, account := range accounts {
+		if wipeRunning(account.Account) {
+			continue
+		}
+		if !blobAccountDirExists(app, account.Account) {
+			log.Printf("NOT dropping any of the %d picture rows of account %s: its directory %s "+
+				"is gone, which is a volume restored or mounted without its pictures, not lost files",
+				account.Rows, account.Account, filepath.Join(blobsDir(app), account.Account))
+			held += account.Rows
+			continue
+		}
+		faulty, complete := faultyBlobRows(app, account.Account, account.Rows)
+		if !complete {
+			log.Printf("NOT dropping picture rows of account %s: more than %d of its %d rows "+
+				"have a missing or wrong-sized file, which is a volume problem, not lost files",
+				account.Account, len(faulty)-1, account.Rows)
+			held += len(faulty)
+			continue
+		}
+		for _, row := range faulty {
+			if dropMissingBlob(app, row.id, account.Account, row.name, row.why) {
+				dropped++
+			}
+		}
+	}
+	blobsMissingHeld.Store(int64(held))
+	log.Printf("dropped %d picture rows whose file was missing or the wrong size", dropped)
+	return dropped
+}
+
+// The most of an account's rows one check drops: a share of them, but never
+// fewer than the floor, so a small library can still lose a picture or two.
+const (
+	blobMissingShare = 0.01
+	blobMissingFloor = 10
+)
+
+// Rows held back by the last check, for /metrics.
+var blobsMissingHeld atomic.Int64
+
+type faultyBlob struct{ id, name, why string }
+
+// faultyBlobRows lists an account's rows whose file is missing or the wrong
+// size. It stops one past the most the check may drop, and then says the list
+// is not complete, so a library whose files are all gone is never listed
+// whole.
+func faultyBlobRows(app core.App, account string, total int) ([]faultyBlob, bool) {
+	limit := max(blobMissingFloor, int(float64(total)*blobMissingShare))
+	var faulty []faultyBlob
 	var after int64
 	for {
 		var rows []struct {
-			Rowid   int64  `db:"rowid"`
-			Id      string `db:"id"`
-			Account string `db:"account"`
-			Name    string `db:"name"`
-			Size    int64  `db:"size"`
+			Rowid int64  `db:"rowid"`
+			Id    string `db:"id"`
+			Name  string `db:"name"`
+			Size  int64  `db:"size"`
 		}
 		err := app.DB().NewQuery(
-			"SELECT rowid, [[id]], [[account]], [[name]], [[size]] FROM " + collBlobs +
-				" WHERE octet_length([[payload]]) = 0 AND rowid > {:after} ORDER BY rowid LIMIT {:n}",
-		).Bind(dbx.Params{"after": after, "n": wipeBatch}).All(&rows)
+			"SELECT rowid, [[id]], [[name]], [[size]] FROM " + collBlobs +
+				" WHERE [[account]] = {:account} AND octet_length([[payload]]) = 0" +
+				" AND rowid > {:after} ORDER BY rowid LIMIT {:n}",
+		).Bind(dbx.Params{"account": account, "after": after, "n": wipeBatch}).All(&rows)
 		if err != nil {
 			app.Logger().Error("could not check the pictures against their files", "error", err)
-			break
+			// Nothing is dropped from a list the database cut short.
+			return nil, false
 		}
 		if len(rows) == 0 {
-			break
+			return faulty, true
 		}
 		for _, row := range rows {
 			after = row.Rowid
-			if wipeRunning(row.Account) || !validBlobName(row.Name) {
+			if !validBlobName(row.Name) {
 				continue
 			}
-			info, err := os.Stat(blobPath(app, row.Account, row.Name))
+			info, err := os.Stat(blobPath(app, account, row.Name))
 			var why string
 			switch {
 			case errors.Is(err, os.ErrNotExist):
 				why = "missing"
 			case err != nil:
-				app.Logger().Error("could not check a picture's file", "account", row.Account,
+				app.Logger().Error("could not check a picture's file", "account", account,
 					"name", row.Name, "error", err)
 				continue
 			case info.Size() != row.Size:
@@ -436,13 +512,12 @@ func checkBlobFiles(app core.App) int {
 			default:
 				continue
 			}
-			if dropMissingBlob(app, row.Id, row.Account, row.Name, why) {
-				dropped++
+			faulty = append(faulty, faultyBlob{row.Id, row.Name, why})
+			if len(faulty) > limit {
+				return faulty, false
 			}
 		}
 	}
-	log.Printf("dropped %d picture rows whose file was missing or the wrong size", dropped)
-	return dropped
 }
 
 // dropMissingBlob deletes the row of a picture whose file is gone, logs it,

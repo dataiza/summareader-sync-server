@@ -500,7 +500,7 @@ helm install sync helm/summareader-sync \
 | `name` | empty | `SUMMAREADER_NAME`: the name devices discover; empty leaves PocketBase's default, "Acme" |
 | `operatorToken.secretName` | required | Secret, key `operator-token`: the [`/pair` password](#pairing-from-a-browser) |
 | `operatorToken.idleMinutes` | `60` | `SUMMAREADER_PAIR_IDLE_MINUTES`: minutes the pairing page stays logged in unused |
-| `alerts.enabled` | `false` | a PrometheusRule, `SummaReaderSyncDiskFilling`: a warning when the database's filesystem is fuller than `alerts.diskUsedRatio` (`0.9`) for `alerts.for` (`10m`). Needs the Prometheus Operator and a scrape of `/metrics`; `alerts.labels` adds labels for a `ruleSelector`. With it, unless `alerts.picturesMissing` is `false`, `SummaReaderSyncPicturesMissing`: a warning when the server drops picture rows whose file is gone |
+| `alerts.enabled` | `false` | a PrometheusRule, `SummaReaderSyncDiskFilling`: a warning when the database's filesystem is fuller than `alerts.diskUsedRatio` (`0.9`) for `alerts.for` (`10m`). Needs the Prometheus Operator and a scrape of `/metrics`; `alerts.labels` adds labels for a `ruleSelector`. With it, unless `alerts.picturesMissing` is `false`, `SummaReaderSyncPicturesMissing`, a warning when the server drops picture rows whose file is gone, and `SummaReaderSyncPicturesHeld`, critical, when it kept them because too many were at once |
 | `metricsToken.secretName` | empty | Secret, key `metrics-token`; empty leaves `/metrics` off |
 | `persistence.size`, `.storageClass` | `5Gi`, cluster default | the data volume, kept on uninstall: the database and, under `blobs/`, the pictures. Pictures are most of it: one library of 90,000 articles holds about 1.5 GB of them. Raising it grows a bound volume in place where the storage class allows expansion; it cannot be lowered |
 | `resources` | requests 20m CPU and 64Mi, limit 512Mi | the server idles near 40 MB; the limit is headroom for deleting or receiving a large library at once |
@@ -657,6 +657,15 @@ download that finds the file gone drops the row the same way. `/metrics`
 counts both as `summareader_server_blobs_missing_total`, and anything above
 zero means the volume lost files.
 
+The check drops nothing for an account whose `blobs/<account>/` directory is
+gone, or whose faulty rows are more than 1% of its rows and more than 10: that
+is a volume restored or mounted without its pictures, and dropping the rows
+would leave the files, once put back, matching nothing. It says so in the log
+instead, and `summareader_server_blobs_missing_held` counts the rows it kept
+until a run finds them fine. Restore the files and restart, or wait for the
+daily check. A download whose account directory is gone answers 404 and keeps
+the row too.
+
 The first start of a version that keeps pictures as files moves them out of
 the database, and there is no way back: an older version finds the rows
 empty and cannot read the files. Back up the whole data directory before
@@ -723,7 +732,8 @@ the version (`summareader_server_build_info`, a label on a constant 1), the file
 `kind="total"|"free"`; not on Windows), the database files' size on disk (`summareader_server_database_bytes`, by
 file, write-ahead log included), the picture files the daily sweep removed because no row named them
 (`summareader_server_blob_orphans_removed_total`), the picture rows dropped because their file was missing or the wrong size
-(`summareader_server_blobs_missing_total`), CPU, memory, goroutines and uptime.
+(`summareader_server_blobs_missing_total`) and those the last check held back because too many were at once
+(`summareader_server_blobs_missing_held`), CPU, memory, goroutines and uptime.
 
 `docs/grafana/sync-server.json` is a Grafana dashboard for them: what
 the server holds, how fast the log grows, which account grew, and whether the

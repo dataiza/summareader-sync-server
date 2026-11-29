@@ -349,8 +349,11 @@ func getBlob(app core.App, accountID, name string) (string, error) {
 	}
 	payload, err := readBlobFile(app, accountID, name)
 	// Found here rather than only by the daily check, so the next upload of
-	// the picture is stored and not told it already is.
-	if errors.Is(err, os.ErrNotExist) {
+	// the picture is stored and not told it already is. Not when the whole
+	// directory is gone: that is a volume without its pictures, which the
+	// check holds back for, and one download cannot tell it from one lost
+	// file any other way.
+	if errors.Is(err, os.ErrNotExist) && blobAccountDirExists(app, accountID) {
 		dropMissingBlob(app, record.Id, accountID, name, "missing")
 	}
 	return payload, err

@@ -43,5 +43,13 @@ spec:
           annotations:
             summary: "summareader-sync lost picture files"
             description: "The sync server in {{ .Release.Namespace }} dropped picture rows whose file was missing or the wrong size; its log names each account and picture. The volume lost files: a disk fault, a partial restore, or a hand in blobs/. The pictures answer 404 until a device uploads them again."
+        - alert: SummaReaderSyncPicturesHeld
+          expr: |
+            summareader_server_blobs_missing_held{namespace="{{ .Release.Namespace }}"} > 0
+          labels:
+            severity: critical
+          annotations:
+            summary: "summareader-sync found too many picture files missing to drop their rows"
+            description: "{{ "{{" }} $value {{ "}}" }} picture rows in {{ .Release.Namespace }} have no file, or the wrong one, and were kept because too many of an account's were at once; the log names the accounts. Most likely the volume came back without blobs/ or is not the right one. Restore the files; the next start or daily check clears this."
         {{- end }}
 {{- end }}

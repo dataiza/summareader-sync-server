@@ -212,3 +212,18 @@ func TestChartMissingPicturesAlertIsOptIn(t *testing.T) {
 		t.Error("alerts.picturesMissing=false should leave only the disk alert")
 	}
 }
+
+func TestChartHeldPicturesAlertComesWithTheMissingOne(t *testing.T) {
+	if _, err := exec.LookPath("helm"); err != nil {
+		t.Skip("helm not installed")
+	}
+	out, err := helmTemplate(t, "--set", "operatorToken.secretName=s", "--set", "alerts.enabled=true")
+	if err != nil {
+		t.Fatalf("helm template: %v\n%s", err, out)
+	}
+	for _, want := range []string{"SummaReaderSyncPicturesHeld", "summareader_server_blobs_missing_held{namespace="} {
+		if !strings.Contains(out, want) {
+			t.Errorf("alert render lacks %q", want)
+		}
+	}
+}

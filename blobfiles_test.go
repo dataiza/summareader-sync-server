@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -501,5 +502,104 @@ func TestTheMissingCountIsInTheMetrics(t *testing.T) {
 	body := scrape(t, app, "sesame").Body.String()
 	if !strings.Contains(body, "# TYPE summareader_server_blobs_missing_total counter") {
 		t.Fatalf("no missing counter in:\n%s", body)
+	}
+}
+
+// Puts n pictures in an account, for the guards against a volume that came
+// back without its files.
+func manyBlobs(t *testing.T, app core.App, account string, n int) {
+	t.Helper()
+	for i := 0; i < n; i++ {
+		if err := putBlob(app, account, fmt.Sprintf("p-%d", i), "x"); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func rowCount(t *testing.T, app core.App, account string) int64 {
+	t.Helper()
+	n, err := app.CountRecords(collBlobs, dbx.HashExp{"account": account})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+// A data.db restored without blobs/, or a volume mounted wrong: every file is
+// absent, and dropping every row would make a later restore of the files
+// match nothing.
+func TestTheCheckDropsNothingWhenThePicturesDirectoryIsGone(t *testing.T) {
+	app, account := newTestApp(t)
+	manyBlobs(t, app, account, 3)
+	if err := os.RemoveAll(blobsDir(app)); err != nil {
+		t.Fatal(err)
+	}
+	if n := checkBlobFiles(app); n != 0 {
+		t.Fatalf("dropped %d with the pictures directory gone", n)
+	}
+	if got := rowCount(t, app, account); got != 3 {
+		t.Fatalf("%d rows left, want 3", got)
+	}
+	if got := blobsMissingHeld.Load(); got != 3 {
+		t.Fatalf("held %d, want 3", got)
+	}
+}
+
+func TestTheCheckDropsNothingWhenMostFilesAreGone(t *testing.T) {
+	app, account := newTestApp(t)
+	manyBlobs(t, app, account, 20)
+	for i := 0; i < 11; i++ {
+		if err := os.Remove(blobPath(app, account, fmt.Sprintf("p-%d", i))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if n := checkBlobFiles(app); n != 0 {
+		t.Fatalf("dropped %d of a library mostly gone", n)
+	}
+	if got := rowCount(t, app, account); got != 20 {
+		t.Fatalf("%d rows left, want 20", got)
+	}
+	if got := blobsMissingHeld.Load(); got != 11 {
+		t.Fatalf("held %d, want 11", got)
+	}
+	// A run that finds the files back holds nothing any more.
+	for i := 0; i < 11; i++ {
+		os.WriteFile(blobPath(app, account, fmt.Sprintf("p-%d", i)), []byte("x"), 0o600)
+	}
+	checkBlobFiles(app)
+	if got := blobsMissingHeld.Load(); got != 0 {
+		t.Fatalf("held %d after the files came back", got)
+	}
+}
+
+func TestTheCheckStillDropsAFewMissingFiles(t *testing.T) {
+	app, account := newTestApp(t)
+	manyBlobs(t, app, account, 20)
+	for i := 0; i < 10; i++ {
+		if err := os.Remove(blobPath(app, account, fmt.Sprintf("p-%d", i))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if n := checkBlobFiles(app); n != 10 {
+		t.Fatalf("dropped %d, want 10", n)
+	}
+	if got := blobsMissingHeld.Load(); got != 0 {
+		t.Fatalf("held %d, want 0", got)
+	}
+}
+
+// A download is one picture and cannot tell one lost file from a lost
+// volume, except by the account's directory.
+func TestADownloadWithTheAccountDirectoryGoneKeepsTheRow(t *testing.T) {
+	app, account := newTestApp(t)
+	if err := putBlob(app, account, "a", "x"); err != nil {
+		t.Fatal(err)
+	}
+	removeAccountBlobs(app, account)
+	if _, err := getBlob(app, account, "a"); err == nil {
+		t.Fatal("served a picture with no file")
+	}
+	if exists, _ := blobRowExists(app, account, "a"); !exists {
+		t.Fatal("the row was dropped with its whole directory gone")
 	}
 }

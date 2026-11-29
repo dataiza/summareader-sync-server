@@ -147,6 +147,12 @@ func handleMetrics(e *core.RequestEvent) error {
 	metric("summareader_server_blobs_missing_total",
 		"Picture rows dropped because their file was missing or the wrong size.", "counter",
 		map[string]float64{"": float64(blobsMissing.Load())})
+	// Rows the last check found faulty and did not drop, because too many of
+	// an account's were at once. Above zero, the volume has lost its pictures
+	// or is not the one it should be, and someone has to look.
+	metric("summareader_server_blobs_missing_held",
+		"Picture rows the last check found faulty and held back, too many at once to drop.", "gauge",
+		map[string]float64{"": float64(blobsMissingHeld.Load())})
 	metric("go_goroutines", "Goroutines currently running.", "gauge",
 		map[string]float64{"": float64(runtime.NumGoroutine())})
 	// Always 1; the version is the label, which is how a dashboard shows text.
