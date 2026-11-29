@@ -3,6 +3,10 @@
 The version a release is tagged with is the one in `version.go`, and the
 release workflow refuses to publish without a section here that names it.
 
+## Unreleased
+
+- **The device table keeps itself current.** The pairing page reads the devices again every five seconds while it is open and in view, so a device that is syncing shows its entries climb without a reload. The refresh does not count as activity, so the idle logout still comes.
+
 ## 2.6.1
 
 - **A delete gives the disk space back.** SQLite keeps deleted pages in the file for reuse, so after Delete synced data `data.db` stayed the size it had full (400 MB with nothing in it). The server now compacts the database at the end of a delete, from the page or a device, while uploads are still refused; the page says *Compacting the database…* meanwhile.

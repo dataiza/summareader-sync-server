@@ -300,6 +300,10 @@ server log before trusting either.</p>
   document.addEventListener("keydown", touch);
   // A tab left open is logged out when the limit passes, not only on reload.
   setInterval(() => { if (password && expired(stored())) logout(); }, 30000);
+  // The table is read again every few seconds while the page is open and in
+  // view, so a device that is syncing shows its entries climb without a
+  // reload. A refresh is not activity: it does not hold off the idle logout.
+  setInterval(() => { if (password && $("login").hidden && !document.hidden) loadDevices(); }, 5000);
 
   const kept = stored();
   if (expired(kept)) forget();
