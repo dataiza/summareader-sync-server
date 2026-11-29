@@ -190,6 +190,10 @@ func main() {
 			go superviseParent(supervisorPID)
 		}
 
+		// Here and not at bootstrap, for the same reason: `first-device` has
+		// no pictures to move and no day to sweep in.
+		startBlobUpkeep(e.App)
+
 		return e.Next()
 	})
 
@@ -735,6 +739,14 @@ func handlePutBlob(e *core.RequestEvent) error {
 	if err := putBlob(e.App, accountID, name, body.Payload); err != nil {
 		if errors.Is(err, ErrQuotaExceeded) {
 			return e.JSON(http.StatusInsufficientStorage, quotaError)
+		}
+		if errors.Is(err, ErrWipeRunning) {
+			return wipeInProgress(e)
+		}
+		if errors.Is(err, ErrBadBlobName) {
+			return e.JSON(http.StatusBadRequest, map[string]string{
+				"error": "name not allowed",
+			})
 		}
 		return e.JSON(http.StatusInternalServerError, map[string]string{
 			"error": "store failed",

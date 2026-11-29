@@ -3,6 +3,10 @@
 The version a release is tagged with is the one in `version.go`, and the
 release workflow refuses to publish without a section here that names it.
 
+## Unreleased
+
+- **Pictures are files on the volume, not rows in the database.** Each picture is kept under `blobs/<account>/` in the data directory, as the ciphertext the device sent, and the `blobs` table holds only its name and size. A delete removes the pictures in one go instead of freeing their pages one at a time, and the database stays the size of the log. The API and the quota are unchanged: `size` counts the same bytes the payload did. The first start moves existing pictures out to files in the background, pictures still being served meanwhile, and a server stopped halfway carries on where it was. It does not start while the volume lacks room for the files plus 64 MB, and says so in the log. Once more than half the database is free pages, the server compacts it, with the working copy in a temporary file rather than in memory, and skips that too when the volume is short. **There is no way back:** the previous version cannot read a picture that has moved, so back up the whole volume before deploying this one. A sweep at start and daily removes picture files no row names once they are an hour old, and `/metrics` counts them as `summareader_server_blob_orphans_removed_total`. An upload that meets a wipe of its library answers 503, like an append. A blob name that is not a plain file name (letters, digits, `-`, `_`, `.`, not starting with a dot) is refused with 400. **Back up the data directory, not `data.db` alone:** a database-only backup no longer holds the pictures.
+
 ## 2.6.1
 
 - **A delete gives the disk space back.** SQLite keeps deleted pages in the file for reuse, so after Delete synced data `data.db` stayed the size it had full (400 MB with nothing in it). The server now compacts the database at the end of a delete, from the page or a device, while uploads are still refused; the page says *Compacting the database…* meanwhile.

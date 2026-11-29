@@ -193,9 +193,37 @@ func ensureEntries(app core.App) error {
 	return app.Save(c)
 }
 
+// The bytes the blob's file holds. See blobfiles.go for why that is the
+// length of the payload as it arrived, and the same number the payload column
+// used to give.
+func blobSizeField() *core.NumberField {
+	return &core.NumberField{Name: "size", Required: false}
+}
+
+// Empty on every blob written since card 1191, which keeps its bytes in a
+// file. It stays for the rows the move to files has not reached, and for any
+// whose name cannot be a file name.
+func blobPayloadField() *core.TextField {
+	return &core.TextField{Name: "payload", Max: maxBlobBytes}
+}
+
 func ensureBlobs(app core.App) error {
-	if _, err := app.FindCollectionByNameOrId(collBlobs); err == nil {
-		return nil
+	if existing, err := app.FindCollectionByNameOrId(collBlobs); err == nil {
+		// The upgrade from pictures in rows: a size, and a payload no longer
+		// required. Both in one save, for the reason ensureAccounts gives.
+		changed := false
+		if existing.Fields.GetByName("size") == nil {
+			existing.Fields.Add(blobSizeField())
+			changed = true
+		}
+		if payload, ok := existing.Fields.GetByName("payload").(*core.TextField); ok && payload.Required {
+			payload.Required = false
+			changed = true
+		}
+		if !changed {
+			return nil
+		}
+		return app.Save(existing)
 	}
 
 	c := core.NewBaseCollection(collBlobs)
@@ -205,7 +233,8 @@ func ensureBlobs(app core.App) error {
 	// copy — while the server still cannot tell whether two *accounts* hold
 	// the same file.
 	c.Fields.Add(&core.TextField{Name: "name", Required: true, Max: 200})
-	c.Fields.Add(&core.TextField{Name: "payload", Required: true, Max: 20000000})
+	c.Fields.Add(blobPayloadField())
+	c.Fields.Add(blobSizeField())
 
 	c.AddIndex("idx_blobs_account_name", true, "account, name", "")
 	return app.Save(c)

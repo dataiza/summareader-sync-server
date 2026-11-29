@@ -73,14 +73,21 @@ func quotaFor(app core.App, accountID string) (int64, error) {
 // Payload only: the row overhead, the indexes and the ids are real disk too,
 // but they are ours to predict and not something a user can act on. A ceiling
 // someone can reason about is worth more than one that is exactly right.
+//
+// A blob counts its size, which is its file's, plus whatever payload its row
+// still holds: one or the other is zero, and a row the move to files has not
+// reached yet still counts. See blobfiles.go.
 func usageFor(app core.App, accountID string) (int64, error) {
 	var total int64
-	for _, collection := range []string{collEntries, collBlobs} {
+	for collection, size := range map[string]string{
+		collEntries: "octet_length(payload)",
+		collBlobs:   blobBytesSQL,
+	} {
 		var result struct {
 			Total *int64 `db:"total"`
 		}
 		err := app.DB().
-			Select("COALESCE(SUM(octet_length(payload)), 0) AS total").
+			Select("COALESCE(SUM(" + size + "), 0) AS total").
 			From(collection).
 			Where(dbx.HashExp{"account": accountID}).
 			One(&result)

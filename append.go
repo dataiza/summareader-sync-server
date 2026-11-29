@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"os"
 
 	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
@@ -23,6 +24,9 @@ var ErrNoAccount = errors.New("unknown or revoked device")
 // that from a revocation, asked its owner to set it up again. A fault on this
 // side of the wire is ours to report as ours.
 var ErrLookupFailed = errors.New("lookup failed")
+
+// ErrWipeRunning is returned for an upload to a library being emptied.
+var ErrWipeRunning = errors.New("this library is being emptied")
 
 // ErrBatchTooLarge is returned when a batch asks for more than maxBatch.
 var ErrBatchTooLarge = errors.New("batch too large")
@@ -242,11 +246,38 @@ func headSeq(app core.App, accountID string) (int64, error) {
 
 // putBlob stores content-addressed bytes. Idempotent: the name is derived from
 // the content, so re-uploading is a no-op rather than a duplicate.
+//
+// The bytes go to a file before the row is written; see blobfiles.go for the
+// order and why it is that one.
 func putBlob(app core.App, accountID, name, payload string) error {
+	if !validBlobName(name) {
+		return ErrBadBlobName
+	}
+	if len(payload) > maxBlobBytes {
+		return fmt.Errorf("blob of %d bytes is over the limit", len(payload))
+	}
+
+	// Asked once before the file is written as well as again inside the
+	// transaction: a device sending its library again would otherwise rewrite
+	// every picture the server already holds, only to be told it had one.
+	if exists, err := blobRowExists(app, accountID, name); err == nil && exists {
+		return nil
+	}
+	// And the ceiling, so that an upload refused for room is refused before
+	// its file is written. Only a first look: the check in the transaction
+	// below is the one that decides.
+	if err := checkQuota(app, accountID, len(payload)); err != nil {
+		return err
+	}
+	if err := writeBlobFile(app, accountID, name, []byte(payload)); err != nil {
+		return err
+	}
+	afterBlobFile()
+
 	// One transaction, as appendEntry is, so parallel uploads under a ceiling
 	// cannot each be told there is room the others are about to take. Card
 	// 1031.
-	return app.RunInTransaction(func(tx core.App) error {
+	err := app.RunInTransaction(func(tx core.App) error {
 		existing, _ := tx.FindFirstRecordByFilter(
 			collBlobs,
 			"account = {:account} && name = {:name}",
@@ -254,6 +285,20 @@ func putBlob(app core.App, accountID, name, payload string) error {
 		)
 		if existing != nil {
 			return nil
+		}
+
+		// A wipe of this account may have begun, or even finished, while the
+		// file was being written. Begun, it is still running; finished, it
+		// took the file with it. Either way a row inserted now would name a
+		// file that is gone, so the upload is refused and the device sends it
+		// again. Checked in the transaction, which holds the only writer: a
+		// wipe that starts after this point deletes the row this inserts, and
+		// its files only after that.
+		if wipeRunning(accountID) {
+			return ErrWipeRunning
+		}
+		if _, err := os.Stat(blobPath(app, accountID, name)); err != nil {
+			return ErrWipeRunning
 		}
 
 		// After the dedup check: re-uploading what is already stored adds no
@@ -272,11 +317,24 @@ func putBlob(app core.App, accountID, name, payload string) error {
 		record := core.NewRecord(collection)
 		record.Set("account", accountID)
 		record.Set("name", name)
-		record.Set("payload", payload)
+		record.Set("size", len(payload))
 		return tx.Save(record)
 	})
+	// A refused upload leaves its file for the sweep rather than removing it
+	// here. Another upload of the same name may be waiting behind this one
+	// for the writer, about to insert a row that names this very file, and
+	// removing it would leave that row with nothing behind it. Its bytes are
+	// not ours either (each upload seals with a fresh nonce), but either copy
+	// opens to the same picture, so whichever is on disk will do.
+	return err
 }
 
+// Called between the file and the row. The tests use it to start a wipe in
+// that gap.
+var afterBlobFile = func() {}
+
+// getBlob reads a picture from its file, or from its row while the move to
+// files has not reached it yet.
 func getBlob(app core.App, accountID, name string) (string, error) {
 	record, err := app.FindFirstRecordByFilter(
 		collBlobs,
@@ -286,7 +344,10 @@ func getBlob(app core.App, accountID, name string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return record.GetString("payload"), nil
+	if payload := record.GetString("payload"); payload != "" {
+		return payload, nil
+	}
+	return readBlobFile(app, accountID, name)
 }
 
 // accountForToken resolves a device token to its account.

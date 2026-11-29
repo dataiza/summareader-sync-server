@@ -41,7 +41,7 @@ metricsToken:
   secretName: ""  # optional, an existing Secret with key metrics-token; empty leaves /metrics off
 
 persistence:
-  size: 5Gi  # the database; the only thing worth backing up. A library with its pictures passes 1Gi quickly; ceph-rbd grows a bound volume in place, never shrinks one
+  size: 5Gi  # the database and, under blobs/, the pictures as files; back up the whole volume, not data.db alone. A library with its pictures passes 1Gi quickly; ceph-rbd grows a bound volume in place, never shrinks one
   storageClass: ""  # empty means the cluster default
 
 resources:

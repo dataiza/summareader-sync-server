@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"sync"
@@ -93,8 +94,17 @@ func wipeAccount(app core.App, accountID, deviceName string, replacement bool, o
 		return result, err
 	}
 
+	// The pictures' files after their rows, never before: a server stopped
+	// between the two leaves files nothing names, which the sweep removes,
+	// rather than rows naming files that are gone. See blobfiles.go.
+	if err := removeAccountBlobs(app, accountID); err != nil {
+		return result, fmt.Errorf("pictures: %w", err)
+	}
+
 	// Read back rather than reporting an optimistic success. An operation that
 	// says "done" without checking is exactly the one nobody trusts twice.
+	// After the files went, so a picture row that appeared meanwhile, naming
+	// a file just removed, fails the wipe instead of passing unseen.
 	remaining, err := countForAccount(app, collEntries, accountID)
 	if err != nil {
 		return result, err
@@ -242,11 +252,39 @@ func receiptFor(app core.App, accountID string) (map[string]any, error) {
 // A failure is logged, not returned: the data is gone either way, and only
 // the file's size is at stake.
 func compactAfterWipe(app core.App) {
-	if err := app.Vacuum(); err != nil {
+	if err := vacuumOnDisk(app); err != nil {
 		app.Logger().Error("could not compact after a wipe", "error", err)
 		return
 	}
 	if _, err := app.DB().NewQuery("PRAGMA wal_checkpoint(TRUNCATE)").Execute(); err != nil {
 		app.Logger().Error("could not trim the log after a wipe", "error", err)
 	}
+}
+
+// vacuumOnDisk is VACUUM with its working copy in a temporary file.
+//
+// PocketBase opens every connection with temp_store(MEMORY), and VACUUM builds
+// the whole new database in the temporary store before it writes it back: on
+// a library of a few hundred megabytes that is a few hundred megabytes of
+// memory in a pod allowed 512 MiB. So the one writer connection is taken for
+// the purpose, switched to a file, and switched back before it is returned.
+// The file goes where SQLite keeps temporary files, /tmp, which the chart
+// mounts as a volume.
+func vacuumOnDisk(app core.App) error {
+	db, ok := app.NonconcurrentDB().(*dbx.DB)
+	if !ok {
+		return app.Vacuum()
+	}
+	ctx := context.Background()
+	conn, err := db.DB().Conn(ctx)
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	if _, err := conn.ExecContext(ctx, "PRAGMA temp_store = FILE"); err != nil {
+		return err
+	}
+	defer conn.ExecContext(ctx, "PRAGMA temp_store = MEMORY")
+	_, err = conn.ExecContext(ctx, "VACUUM")
+	return err
 }

@@ -502,7 +502,7 @@ helm install sync helm/summareader-sync \
 | `operatorToken.idleMinutes` | `60` | `SUMMAREADER_PAIR_IDLE_MINUTES`: minutes the pairing page stays logged in unused |
 | `alerts.enabled` | `false` | a PrometheusRule, `SummaReaderSyncDiskFilling`: a warning when the database's filesystem is fuller than `alerts.diskUsedRatio` (`0.9`) for `alerts.for` (`10m`). Needs the Prometheus Operator and a scrape of `/metrics`; `alerts.labels` adds labels for a `ruleSelector` |
 | `metricsToken.secretName` | empty | Secret, key `metrics-token`; empty leaves `/metrics` off |
-| `persistence.size`, `.storageClass` | `5Gi`, cluster default | the database volume, kept on uninstall. Pictures are most of it: one library of 90,000 articles holds about 1.5 GB of them. Raising it grows a bound volume in place where the storage class allows expansion; it cannot be lowered |
+| `persistence.size`, `.storageClass` | `5Gi`, cluster default | the data volume, kept on uninstall: the database and, under `blobs/`, the pictures. Pictures are most of it: one library of 90,000 articles holds about 1.5 GB of them. Raising it grows a bound volume in place where the storage class allows expansion; it cannot be lowered |
 | `resources` | requests 20m CPU and 64Mi, limit 512Mi | the server idles near 40 MB; the limit is headroom for deleting or receiving a large library at once |
 
 **`hostNetwork`.** Discovery is mDNS, which does not leave a pod network (see
@@ -642,6 +642,17 @@ Those belong in the app, which has the keys. An admin screen offering them
 would either be lying or would mean giving the server the keys, which is the
 one thing this design exists to avoid.
 
+**Pictures are files, not rows.** They live in `blobs/` in the data directory,
+one file per picture, and the database holds only their names and sizes.
+PocketBase's own backups and a copy of the whole data directory include them;
+a backup or restore of `data.db` alone does not, and restores a library whose
+pictures are missing. Back up and restore the directory, not the file.
+
+The first start of a version that keeps pictures as files moves them out of
+the database, and there is no way back: an older version finds the rows
+empty and cannot read the files. Back up the whole data directory before
+upgrading.
+
 A backup taken here is safe to keep anywhere, and **useless without the
 recovery code** — it is ciphertext. That is a feature, and it is also the thing
 to remember before relying on the backup as your only copy.
@@ -701,7 +712,8 @@ Accounts, devices, log entries, blobs, bytes held — in total and per account,
 because "the server is full" is never the useful form of that question. Plus
 the version (`summareader_server_build_info`, a label on a constant 1), the filesystem's size and free space (`summareader_server_disk_bytes`,
 `kind="total"|"free"`; not on Windows), the database files' size on disk (`summareader_server_database_bytes`, by
-file, write-ahead log included), CPU, memory, goroutines and uptime.
+file, write-ahead log included), the picture files the daily sweep removed because no row named them
+(`summareader_server_blob_orphans_removed_total`), CPU, memory, goroutines and uptime.
 
 `docs/grafana/sync-server.json` is a Grafana dashboard for them: what
 the server holds, how fast the log grows, which account grew, and whether the

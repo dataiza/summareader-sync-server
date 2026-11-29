@@ -136,6 +136,11 @@ func handleMetrics(e *core.RequestEvent) error {
 		metric("process_cpu_seconds_total", "CPU time this process has used, user and system.",
 			"counter", map[string]float64{"": cpu})
 	}
+	// Files on the volume that no row named, removed by the daily sweep. A
+	// count that keeps climbing means uploads or wipes keep dying halfway.
+	metric("summareader_server_blob_orphans_removed_total",
+		"Picture files removed because no row named them.", "counter",
+		map[string]float64{"": float64(blobOrphansRemoved.Load())})
 	metric("go_goroutines", "Goroutines currently running.", "gauge",
 		map[string]float64{"": float64(runtime.NumGoroutine())})
 	// Always 1; the version is the label, which is how a dashboard shows text.

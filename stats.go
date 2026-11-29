@@ -218,7 +218,7 @@ func collectStats(app core.App) (serverStats, error) {
 		Bytes int64 `db:"bytes"`
 	}
 	err = app.DB().NewQuery(
-		"SELECT COUNT(*) AS n, COALESCE(SUM(octet_length(payload)), 0) AS bytes" +
+		"SELECT COUNT(*) AS n, COALESCE(SUM(" + blobBytesSQL + "), 0) AS bytes" +
 			" FROM " + collBlobs,
 	).One(&blobs)
 	if err != nil {
