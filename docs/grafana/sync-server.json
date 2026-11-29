@@ -418,7 +418,7 @@
       "gridPos": {
         "x": 18,
         "y": 1,
-        "w": 6,
+        "w": 3,
         "h": 4
       },
       "targets": [
@@ -476,6 +476,72 @@
         "showThresholdLabels": false,
         "showThresholdMarkers": true,
         "orientation": "auto"
+      }
+    },
+    {
+      "id": 48,
+      "type": "stat",
+      "title": "Pictures missing",
+      "description": "Picture rows dropped since the server started because their file was missing or the wrong size, by the daily check or a download. Anything above zero is a volume that lost files; the server's log names each one.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "x": 21,
+        "y": 1,
+        "w": 3,
+        "h": 4
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "editorMode": "code",
+          "expr": "sum(summareader_server_blobs_missing_total{job=~\"$server_job\"})",
+          "legendFormat": "rows",
+          "range": true,
+          "instant": false,
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "thresholds"
+          },
+          "custom": {},
+          "unit": "none",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 1
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "textMode": "auto",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
       }
     },
     {

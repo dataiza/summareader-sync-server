@@ -2,6 +2,8 @@ package main
 
 import (
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -391,5 +393,113 @@ func TestCompactionIsDecidedByTheFreePages(t *testing.T) {
 	// And a database without much free has nothing done to it.
 	if compactIfMostlyFree(app) {
 		t.Fatal("compacted a database with nothing free")
+	}
+}
+
+// Card 1192: a row whose file is gone or the wrong size is dropped, so that a
+// later upload of the picture is stored instead of being told it already is.
+func TestTheCheckDropsRowsWhoseFileIsMissingOrTheWrongSize(t *testing.T) {
+	app, account := newTestApp(t)
+	for _, name := range []string{"kept", "missing", "short"} {
+		if err := putBlob(app, account, name, "payload"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Remove(blobPath(app, account, "missing")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(blobPath(app, account, "short"), []byte("pay"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	before := blobsMissing.Load()
+	if n := checkBlobFiles(app); n != 2 {
+		t.Fatalf("dropped %d, want 2", n)
+	}
+	if got := blobsMissing.Load() - before; got != 2 {
+		t.Fatalf("counter moved by %d, want 2", got)
+	}
+	for name, want := range map[string]bool{"kept": true, "missing": false, "short": false} {
+		if exists, _ := blobRowExists(app, account, name); exists != want {
+			t.Errorf("%s: row exists = %v, want %v", name, exists, want)
+		}
+	}
+	// The point of dropping it: the picture can be uploaded again.
+	if err := putBlob(app, account, "missing", "payload"); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := getBlob(app, account, "missing"); err != nil || got != "payload" {
+		t.Fatalf("the re-upload reads back %q, %v", got, err)
+	}
+}
+
+// A row the move to files has not reached yet has no file, and must not be
+// taken for one that lost it.
+func TestTheCheckLeavesRowsStillHoldingTheirPicture(t *testing.T) {
+	app, acct := oldBlobs(t, map[string]string{"a": "first"})
+	if n := checkBlobFiles(app); n != 0 {
+		t.Fatalf("dropped %d rows still holding their picture", n)
+	}
+	if got, err := getBlob(app, acct, "a"); err != nil || got != "first" {
+		t.Fatalf("the picture is no longer served: %q, %v", got, err)
+	}
+}
+
+// The wipe deletes the rows and then the files; between the two, a row with
+// no file is the wipe's, not a fault.
+func TestTheCheckLeavesAnAccountBeingWiped(t *testing.T) {
+	app, account := newTestApp(t)
+	if err := putBlob(app, account, "a", "x"); err != nil {
+		t.Fatal(err)
+	}
+	removeAccountBlobs(app, account)
+	beginWipe(account)
+	t.Cleanup(func() { endWipe(account) })
+	if n := checkBlobFiles(app); n != 0 {
+		t.Fatalf("dropped %d rows of a library being emptied", n)
+	}
+}
+
+// Asked for, a picture whose file is gone answers 404 and loses its row then,
+// not at the next daily check.
+func TestAPictureWhoseFileIsGoneAnswers404AndLosesItsRow(t *testing.T) {
+	app, account := newTestApp(t)
+	pairedDevice(t, app, account, "good-token")
+	if err := putBlob(app, account, "gone", "x"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(blobPath(app, account, "gone")); err != nil {
+		t.Fatal(err)
+	}
+
+	request := httptest.NewRequest(http.MethodGet, "/blob/gone", nil)
+	request.SetPathValue("name", "gone")
+	request.Header.Set("Authorization", "Bearer good-token")
+	recorder := httptest.NewRecorder()
+	event := &core.RequestEvent{}
+	event.App = app
+	event.Request = request
+	event.Response = recorder
+	before := blobsMissing.Load()
+	if err := handleGetBlob(event); err != nil {
+		t.Fatalf("no response written: %v", err)
+	}
+	if recorder.Code != http.StatusNotFound {
+		t.Fatalf("answered %d, want 404", recorder.Code)
+	}
+	if exists, _ := blobRowExists(app, account, "gone"); exists {
+		t.Fatal("the row survived its file")
+	}
+	if got := blobsMissing.Load() - before; got != 1 {
+		t.Fatalf("counter moved by %d, want 1", got)
+	}
+}
+
+func TestTheMissingCountIsInTheMetrics(t *testing.T) {
+	app, _ := newTestApp(t)
+	t.Setenv("SUMMAREADER_METRICS_TOKEN", "sesame")
+	body := scrape(t, app, "sesame").Body.String()
+	if !strings.Contains(body, "# TYPE summareader_server_blobs_missing_total counter") {
+		t.Fatalf("no missing counter in:\n%s", body)
 	}
 }

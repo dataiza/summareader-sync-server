@@ -64,6 +64,10 @@ const blobBytesSQL = "size + octet_length(payload)"
 // What the sweep has removed since the process started, for /metrics.
 var blobOrphansRemoved atomic.Int64
 
+// Rows dropped because their file was missing or the wrong size, since the
+// process started, for /metrics.
+var blobsMissing atomic.Int64
+
 func blobsDir(app core.App) string {
 	return filepath.Join(app.DataDir(), "blobs")
 }
@@ -360,14 +364,111 @@ func migrateBlobRow(app core.App, record *core.Record) bool {
 // to write, and a server that is not listening by then is killed by its
 // liveness probe and starts the move again from the top. getBlob serves a
 // picture from its row until the move reaches it.
+//
+// The check of rows against their files runs after the move, so that it meets
+// every picture already moved; the rows the move has not reached it leaves
+// alone either way.
 func startBlobUpkeep(app core.App) {
 	go func() {
 		migrateBlobs(app)
+		checkBlobFiles(app)
 		sweepOrphanBlobs(app)
 	}()
 	app.Cron().MustAdd("summareader_blob_sweep", "@daily", func() {
+		checkBlobFiles(app)
 		sweepOrphanBlobs(app)
 	})
+}
+
+// checkBlobFiles drops the rows whose file is missing or the wrong size, and
+// says how many. Card 1192.
+//
+// Such a row cannot be repaired here, because the server holds no key, and
+// left alone it does harm: putBlob takes the row for a picture already stored,
+// so no device could ever put the picture back, and every download of it
+// fails. Dropped, it answers 404 and the next upload stores it again.
+//
+// A batch of rows at a time, by rowid, as the move does, so a large library is
+// never in memory at once. Rows still holding their payload are not asked
+// about: they have no file yet and are served from the row. Nor are the rows
+// of an account being wiped, whose files go after its rows by design.
+//
+// Only a file that is not there, or is there at another size, counts. Any
+// other error reading it may pass, and the row is kept for the next check.
+func checkBlobFiles(app core.App) int {
+	dropped := 0
+	var after int64
+	for {
+		var rows []struct {
+			Rowid   int64  `db:"rowid"`
+			Id      string `db:"id"`
+			Account string `db:"account"`
+			Name    string `db:"name"`
+			Size    int64  `db:"size"`
+		}
+		err := app.DB().NewQuery(
+			"SELECT rowid, [[id]], [[account]], [[name]], [[size]] FROM " + collBlobs +
+				" WHERE octet_length([[payload]]) = 0 AND rowid > {:after} ORDER BY rowid LIMIT {:n}",
+		).Bind(dbx.Params{"after": after, "n": wipeBatch}).All(&rows)
+		if err != nil {
+			app.Logger().Error("could not check the pictures against their files", "error", err)
+			break
+		}
+		if len(rows) == 0 {
+			break
+		}
+		for _, row := range rows {
+			after = row.Rowid
+			if wipeRunning(row.Account) || !validBlobName(row.Name) {
+				continue
+			}
+			info, err := os.Stat(blobPath(app, row.Account, row.Name))
+			var why string
+			switch {
+			case errors.Is(err, os.ErrNotExist):
+				why = "missing"
+			case err != nil:
+				app.Logger().Error("could not check a picture's file", "account", row.Account,
+					"name", row.Name, "error", err)
+				continue
+			case info.Size() != row.Size:
+				why = fmt.Sprintf("%d bytes, not %d", info.Size(), row.Size)
+			default:
+				continue
+			}
+			if dropMissingBlob(app, row.Id, row.Account, row.Name, why) {
+				dropped++
+			}
+		}
+	}
+	log.Printf("dropped %d picture rows whose file was missing or the wrong size", dropped)
+	return dropped
+}
+
+// dropMissingBlob deletes the row of a picture whose file is gone, logs it,
+// counts it, and says whether it did.
+//
+// By SQL and only while the row holds no payload: a wipe that took the row
+// meanwhile leaves the delete matching nothing, and that is not counted. The
+// wipe is asked about again here, since it may have begun since the file was
+// looked at.
+func dropMissingBlob(app core.App, id, account, name, why string) bool {
+	if wipeRunning(account) {
+		return false
+	}
+	result, err := app.DB().NewQuery(
+		"DELETE FROM " + collBlobs + " WHERE [[id]] = {:id} AND octet_length([[payload]]) = 0",
+	).Bind(dbx.Params{"id": id}).Execute()
+	if err != nil {
+		app.Logger().Error("could not drop a picture whose file is gone", "id", id, "error", err)
+		return false
+	}
+	if n, err := result.RowsAffected(); err != nil || n == 0 {
+		return false
+	}
+	blobsMissing.Add(1)
+	log.Printf("dropped the picture %s of account %s: its file is %s", name, account, why)
+	return true
 }
 
 // readBlobFile is getBlob's half for a picture that has moved.

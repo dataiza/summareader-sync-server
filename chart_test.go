@@ -178,3 +178,37 @@ func TestChartDiskAlertIsOptIn(t *testing.T) {
 		}
 	}
 }
+
+// The missing-pictures alert comes with the disk alert, and can be left out
+// of it.
+func TestChartMissingPicturesAlertIsOptIn(t *testing.T) {
+	if _, err := exec.LookPath("helm"); err != nil {
+		t.Skip("helm not installed")
+	}
+	base := []string{"--set", "operatorToken.secretName=s"}
+	out, err := helmTemplate(t, base...)
+	if err != nil {
+		t.Fatalf("helm template: %v\n%s", err, out)
+	}
+	if strings.Contains(out, "SummaReaderSyncPicturesMissing") {
+		t.Fatal("the missing-pictures alert renders by default")
+	}
+	out, err = helmTemplate(t, append(base, "--set", "alerts.enabled=true")...)
+	if err != nil {
+		t.Fatalf("helm template: %v\n%s", err, out)
+	}
+	for _, want := range []string{"SummaReaderSyncPicturesMissing",
+		"increase(summareader_server_blobs_missing_total{namespace=", "[1h]) > 0",
+		"(time() - process_start_time_seconds{namespace="} {
+		if !strings.Contains(out, want) {
+			t.Errorf("alert render lacks %q", want)
+		}
+	}
+	out, err = helmTemplate(t, append(base, "--set", "alerts.enabled=true", "--set", "alerts.picturesMissing=false")...)
+	if err != nil {
+		t.Fatalf("helm template: %v\n%s", err, out)
+	}
+	if strings.Contains(out, "SummaReaderSyncPicturesMissing") || !strings.Contains(out, "SummaReaderSyncDiskFilling") {
+		t.Error("alerts.picturesMissing=false should leave only the disk alert")
+	}
+}

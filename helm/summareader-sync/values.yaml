@@ -35,6 +35,7 @@ alerts:
   enabled: false  # a PrometheusRule; needs the Prometheus Operator and a scrape of /metrics
   diskUsedRatio: 0.9  # warn when the database's filesystem is fuller than this
   for: 10m
+  picturesMissing: true  # also warn when the server drops picture rows whose file is gone; with enabled only
   labels: {}  # extra labels, for a Prometheus whose ruleSelector wants them
 
 metricsToken:

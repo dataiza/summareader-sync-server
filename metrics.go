@@ -141,6 +141,12 @@ func handleMetrics(e *core.RequestEvent) error {
 	metric("summareader_server_blob_orphans_removed_total",
 		"Picture files removed because no row named them.", "counter",
 		map[string]float64{"": float64(blobOrphansRemoved.Load())})
+	// Rows dropped because their file was missing or the wrong size, by the
+	// daily check or a download. Anything above zero is a volume that lost
+	// pictures: a disk fault, a partial restore, a hand that tidied it.
+	metric("summareader_server_blobs_missing_total",
+		"Picture rows dropped because their file was missing or the wrong size.", "counter",
+		map[string]float64{"": float64(blobsMissing.Load())})
 	metric("go_goroutines", "Goroutines currently running.", "gauge",
 		map[string]float64{"": float64(runtime.NumGoroutine())})
 	// Always 1; the version is the label, which is how a dashboard shows text.

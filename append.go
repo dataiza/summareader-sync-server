@@ -347,7 +347,13 @@ func getBlob(app core.App, accountID, name string) (string, error) {
 	if payload := record.GetString("payload"); payload != "" {
 		return payload, nil
 	}
-	return readBlobFile(app, accountID, name)
+	payload, err := readBlobFile(app, accountID, name)
+	// Found here rather than only by the daily check, so the next upload of
+	// the picture is stored and not told it already is.
+	if errors.Is(err, os.ErrNotExist) {
+		dropMissingBlob(app, record.Id, accountID, name, "missing")
+	}
+	return payload, err
 }
 
 // accountForToken resolves a device token to its account.

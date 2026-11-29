@@ -28,4 +28,20 @@ spec:
           annotations:
             summary: "summareader-sync disk above {{ mulf .Values.alerts.diskUsedRatio 100 | int }}% full"
             description: "{{ "{{" }} $value | humanizePercentage {{ "}}" }} of the volume holding the sync server's database is used in {{ .Release.Namespace }}. Raise persistence.size; it grows in place where the storage class allows expansion."
+        {{- if .Values.alerts.picturesMissing }}
+        # The counter starts at zero with every process, and the check at startup
+        # may have moved it before the first scrape, which increase() cannot
+        # see. The second half catches that: a count above zero in a process
+        # younger than the window.
+        - alert: SummaReaderSyncPicturesMissing
+          expr: |
+            increase(summareader_server_blobs_missing_total{namespace="{{ .Release.Namespace }}"}[1h]) > 0
+              or (summareader_server_blobs_missing_total{namespace="{{ .Release.Namespace }}"} > 0
+                and (time() - process_start_time_seconds{namespace="{{ .Release.Namespace }}"}) < 3600)
+          labels:
+            severity: warning
+          annotations:
+            summary: "summareader-sync lost picture files"
+            description: "The sync server in {{ .Release.Namespace }} dropped picture rows whose file was missing or the wrong size; its log names each account and picture. The volume lost files: a disk fault, a partial restore, or a hand in blobs/. The pictures answer 404 until a device uploads them again."
+        {{- end }}
 {{- end }}
