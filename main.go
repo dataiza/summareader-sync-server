@@ -25,7 +25,6 @@ import (
 	"time"
 
 	"github.com/pocketbase/pocketbase"
-	"github.com/pocketbase/pocketbase/apis"
 	"github.com/pocketbase/pocketbase/core"
 	"github.com/spf13/cobra"
 )
@@ -158,13 +157,12 @@ func main() {
 			return err
 		}
 		e.Listener = secureListener(raw, source.GetCertificate, insecureHTTP)
-		// The first-run link to create an administrator is built by
-		// PocketBase as http://, from the same flag that decides its own TLS,
-		// and would lead to a page this listener refuses.
-		e.InstallerFunc = func(app core.App, su *core.Record, baseURL string) error {
-			return apis.DefaultInstallerFunc(app, su,
-				strings.Replace(baseURL, "http://", "https://", 1))
-		}
+		// No first-run link to create an administrator. PocketBase prints one
+		// on every start while there is none, with a token that makes whoever
+		// reads the log a superuser, and a server's log is read by more people
+		// than should be. The dashboard answers only on this machine anyway;
+		// `superuser create` makes the account, as RUNNING.md says.
+		e.InstallerFunc = nil
 		// Printed every start, because it is what somebody compares against
 		// the question a device asks, and the log is where they will look.
 		// A configured certificate is checked by an authority, not by eye,
