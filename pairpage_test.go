@@ -98,6 +98,13 @@ func TestPairPageIsServedWithAToken(t *testing.T) {
 	}
 }
 
+// The device table refreshes itself, and only while the page is in view.
+func TestPairPageRefreshesTheDevices(t *testing.T) {
+	if !strings.Contains(pairPage, `!document.hidden) loadDevices(); }, 5000)`) {
+		t.Fatal("the device table is not refreshed on a timer")
+	}
+}
+
 // The operator token must never cross plain HTTP (--insecure-http).
 func TestPairingRoutesRefusePlainHTTP(t *testing.T) {
 	app := emptyTestApp(t)
