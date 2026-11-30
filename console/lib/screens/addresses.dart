@@ -92,16 +92,18 @@ String reachableUrl(String addr, List<LanAddr> lan, {bool secure = false}) {
 bool isLoopbackHost(String host) {
   final v4 = _parseV4(host);
   if (v4 != null) return v4[0] == 127;
+  // parseIPv6Address yields sixteen bytes, not eight groups.
   final v6 = _parseV6(host);
-  return v6 != null && v6.take(7).every((s) => s == 0) && v6[7] == 1;
+  return v6 != null && v6.take(15).every((b) => b == 0) && v6[15] == 1;
 }
 
 /// 0.0.0.0 and ::, which mean "every interface" and name none of them.
 bool isUnspecifiedHost(String host) {
   final v4 = _parseV4(host);
   if (v4 != null) return v4.every((b) => b == 0);
+  // parseIPv6Address yields sixteen bytes, not eight groups.
   final v6 = _parseV6(host);
-  return v6 != null && v6.every((s) => s == 0);
+  return v6 != null && v6.every((b) => b == 0);
 }
 
 List<int>? _parseV4(String host) {

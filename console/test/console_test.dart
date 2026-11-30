@@ -319,6 +319,28 @@ void main() {
     // An address someone chose is left alone: they know where they put it.
     expect(reachableUrl('192.168.1.24:8099', lan), 'http://192.168.1.24:8099');
     expect(reachableUrl('sync.example:8099', lan), 'http://sync.example:8099');
+
+    // Loopback is the whole 127/8 block and ::1, not just 127.0.0.1.
+    expect(reachableUrl('127.5.0.1:8099', lan), 'http://${lan.first.ip}:8099');
+    expect(reachableUrl('[::1]:8099', lan), 'http://${lan.first.ip}:8099');
+    // A hostname is kept as it is, even one that would resolve to loopback.
+    expect(pairingHosts('localhost:8099', lan).first.ip, 'localhost');
+  });
+
+  // The browser has no resolver, so these read literal addresses only.
+  test('loopback and unspecified hosts are told apart by literal', () {
+    for (final h in ['127.0.0.1', '127.5.0.1', '::1']) {
+      expect(isLoopbackHost(h), isTrue, reason: h);
+      expect(isUnspecifiedHost(h), isFalse, reason: h);
+    }
+    for (final h in ['0.0.0.0', '::']) {
+      expect(isUnspecifiedHost(h), isTrue, reason: h);
+      expect(isLoopbackHost(h), isFalse, reason: h);
+    }
+    for (final h in ['localhost', 'sync.example', '192.168.1.24']) {
+      expect(isLoopbackHost(h), isFalse, reason: h);
+      expect(isUnspecifiedHost(h), isFalse, reason: h);
+    }
   });
 
   // An address someone typed is a decision, and the dialog opens on it rather
