@@ -67,7 +67,7 @@ func TestEnrolledDeviceSharesTheAccountButNotTheToken(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	second, err := enrollDevice(app, first.AccountID, "Phone")
+	second, err := enrollDevice(app, first.AccountID, "Phone", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -97,7 +97,7 @@ func TestRevokingOneDeviceLeavesTheOther(t *testing.T) {
 	app, _ := newTestApp(t)
 
 	desktop, _ := createAccount(app, "My library", "Desktop")
-	phone, err := enrollDevice(app, desktop.AccountID, "Phone")
+	phone, err := enrollDevice(app, desktop.AccountID, "Phone", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -133,7 +133,7 @@ func TestListingDevicesNeverReturnsTokens(t *testing.T) {
 	app, _ := newTestApp(t)
 
 	first, _ := createAccount(app, "My library", "Desktop")
-	if _, err := enrollDevice(app, first.AccountID, "Phone"); err != nil {
+	if _, err := enrollDevice(app, first.AccountID, "Phone", ""); err != nil {
 		t.Fatal(err)
 	}
 
@@ -157,7 +157,7 @@ func TestDeviceCountIsRealForTheWipeConfirmation(t *testing.T) {
 
 	account, _ := createAccount(app, "My library", "Desktop")
 	for _, label := range []string{"Phone", "Laptop"} {
-		if _, err := enrollDevice(app, account.AccountID, label); err != nil {
+		if _, err := enrollDevice(app, account.AccountID, label, ""); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -199,7 +199,7 @@ func TestListingDevicesNeverCarriesTokens(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := enrollDevice(app, first.AccountID, "Phone"); err != nil {
+	if _, err := enrollDevice(app, first.AccountID, "Phone", ""); err != nil {
 		t.Fatal(err)
 	}
 
@@ -235,7 +235,7 @@ func TestRevokedDevicesSayThatTheyAre(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	phone, err := enrollDevice(app, first.AccountID, "Phone")
+	phone, err := enrollDevice(app, first.AccountID, "Phone", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -266,7 +266,7 @@ func TestADeviceCanRenameItself(t *testing.T) {
 	app, _ := newTestApp(t)
 
 	account, _ := createAccount(app, "My library", "Desktop")
-	device, err := enrollDevice(app, account.AccountID, "A new device")
+	device, err := enrollDevice(app, account.AccountID, "A new device", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -487,7 +487,7 @@ func TestDuplicateLabelsAreRefusedOnRename(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		second, err := enrollDevice(app, first.AccountID, "Somewhere else")
+		second, err := enrollDevice(app, first.AccountID, "Somewhere else", "")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -515,7 +515,7 @@ func TestTheSameNameOnAnotherAccountIsFine(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := enrollDevice(app, theirs.AccountID, "Phone"); err != nil {
+	if _, err := enrollDevice(app, theirs.AccountID, "Phone", ""); err != nil {
 		t.Fatalf("a name used on another account was refused: %v", err)
 	}
 	_ = mine
@@ -555,7 +555,7 @@ func TestAnUnlabelledDeviceGetsAFreeName(t *testing.T) {
 	if second != "A new device 2" {
 		t.Fatalf("second unnamed device is %q, want \"A new device 2\"", second)
 	}
-	if _, err := enrollDevice(app, first.AccountID, second); err != nil {
+	if _, err := enrollDevice(app, first.AccountID, second, ""); err != nil {
 		t.Fatal(err)
 	}
 
@@ -613,7 +613,7 @@ func TestTheTokenIsStoredHashed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	second, err := enrollDevice(app, first.AccountID, "Phone")
+	second, err := enrollDevice(app, first.AccountID, "Phone", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -700,5 +700,91 @@ func TestAnIssuedTokenNeverLooksHashed(t *testing.T) {
 		if !looksHashed(hashToken(token)) {
 			t.Fatal("a hash does not read as one")
 		}
+	}
+}
+
+func TestEnrolledByIsTheCallingDevice(t *testing.T) {
+	app, _ := newTestApp(t)
+	a, err := createAccount(app, "Lib", "Desktop")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := enrollAndTell(app, a.AccountID, "Phone", eventEnrolled, a.DeviceID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	list, err := listDevices(app, a.AccountID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, d := range list {
+		switch d.DeviceID {
+		case b.DeviceID:
+			if d.EnrolledBy != a.DeviceID {
+				t.Fatalf("EnrolledBy = %q, want %q", d.EnrolledBy, a.DeviceID)
+			}
+		case a.DeviceID:
+			if d.EnrolledBy != "" {
+				t.Fatalf("first device EnrolledBy = %q, want empty", d.EnrolledBy)
+			}
+		}
+	}
+}
+
+func enrolledByOf(t *testing.T, app core.App, account, id string) string {
+	t.Helper()
+	list, err := listDevices(app, account)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, d := range list {
+		if d.DeviceID == id {
+			return d.EnrolledBy
+		}
+	}
+	t.Fatalf("device %s not listed", id)
+	return ""
+}
+
+func TestOperatorEnrolmentIsRecordedAsOperator(t *testing.T) {
+	app, _ := newTestApp(t)
+	a, _ := createAccount(app, "Lib", "Desktop")
+	d, err := enrollAndTell(app, a.AccountID, "Phone", eventEnrolled, "operator")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := enrolledByOf(t, app, a.AccountID, d.DeviceID); got != "operator" {
+		t.Fatalf("EnrolledBy = %q, want operator", got)
+	}
+}
+
+func TestJoinedDeviceHasNoInviter(t *testing.T) {
+	app, _ := newTestApp(t)
+	a, _ := createAccount(app, "Lib", "Desktop")
+	d, err := joinAccount(app, a.AccountID, "Laptop")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := enrolledByOf(t, app, a.AccountID, d.DeviceID); got != "" {
+		t.Fatalf("EnrolledBy = %q, want empty", got)
+	}
+}
+
+func TestDevicesUpgradeAddsEnrolledBy(t *testing.T) {
+	app, _ := newTestApp(t)
+	c, err := app.FindCollectionByNameOrId(collDevices)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.Fields.RemoveByName("enrolled_by")
+	if err := app.Save(c); err != nil {
+		t.Fatal(err)
+	}
+	if err := ensureSchema(app); err != nil {
+		t.Fatal(err)
+	}
+	c, _ = app.FindCollectionByNameOrId(collDevices)
+	if c.Fields.GetByName("enrolled_by") == nil {
+		t.Fatal("upgrade did not add enrolled_by")
 	}
 }

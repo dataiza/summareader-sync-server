@@ -52,7 +52,7 @@ func TestEnrollingWritesANotice(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ipad, err := enrollDevice(app, desktop.AccountID, "iPad")
+	ipad, err := enrollDevice(app, desktop.AccountID, "iPad", "")
 	if err != nil {
 		t.Fatal(err)
 	}

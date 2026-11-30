@@ -3,6 +3,10 @@
 The version a release is tagged with is the one in `version.go`, and the
 release workflow refuses to publish without a section here that names it.
 
+## Unreleased
+
+- Each device records which device enrolled it (`enrolled_by` in `/devices`). Nothing acts on it yet.
+
 ## 3.1.0
 
 - **No administrator-setup link in the log.** PocketBase printed a link with a token on every start while no superuser existed, and anyone who could read the log could use it to become one. It is no longer printed; `summareader-sync superuser create` makes the account, as RUNNING.md already says.
