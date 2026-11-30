@@ -6,8 +6,8 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart' show FontLoader;
 import 'package:flutter_test/flutter_test.dart';
-import 'package:summareader_sync_console/src/addresses.dart';
-import 'package:summareader_sync_console/src/console_view.dart';
+import 'package:summareader_sync_console/screens/addresses.dart';
+import 'package:summareader_sync_console/screens/console_view.dart';
 import 'package:summareader_sync_console/screens/api.dart';
 import 'package:summareader_ui/summareader_ui.dart';
 

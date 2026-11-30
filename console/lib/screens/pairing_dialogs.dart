@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -7,10 +6,9 @@ import 'package:qr_flutter/qr_flutter.dart';
 import 'package:summareader_ui/summareader_ui.dart';
 
 import 'addresses.dart';
+import 'api.dart';
 import 'format.dart';
 import 'pairing.dart';
-import '../screens/api.dart';
-import 'server.dart';
 
 /// The shell every dialog in this console sits in, so they read as pages of it
 /// rather than as whatever the platform's dialog looks like.
@@ -182,7 +180,7 @@ class _TokenBodyState extends State<_TokenBody> {
     final unencrypted =
         widget.fingerprint == null &&
         chosen != null &&
-        !(InternetAddress.tryParse(chosen.ip)?.isLoopback ?? false);
+        !isLoopbackHost(chosen.ip);
     final payload = where.isEmpty || unencrypted
         ? null
         : pairingPayload(

@@ -1,5 +1,3 @@
-import 'dart:io';
-
 /// One address a server could bind to or a pairing code could name, and the
 /// interface it sits on.
 class LanAddr {
@@ -31,67 +29,6 @@ class LanAddr {
   return (host, addr.substring(colon + 1));
 }
 
-/// Whether this is one of the address blocks reserved for private networks —
-/// the ones a phone in the same house can reach and the wider internet cannot.
-bool privateV4(InternetAddress address) {
-  if (address.type != InternetAddressType.IPv4) return false;
-  final parts = address.address.split('.').map(int.parse).toList();
-  if (parts.length != 4) return false;
-  return parts[0] == 10 ||
-      (parts[0] == 172 && parts[1] >= 16 && parts[1] < 32) ||
-      (parts[0] == 192 && parts[1] == 168);
-}
-
-/// Every private IPv4 this machine answers on, likeliest first.
-///
-/// A desktop with Docker or a VM manager installed has several, and only some
-/// of them lead anywhere a phone can follow. The virtual ones are sorted to
-/// the back rather than dropped, because somebody running this inside a
-/// container may well need the one on the bridge — but nobody should be handed
-/// it first.
-Future<List<LanAddr>> lanAddrs() async {
-  final List<LanAddr> found = [];
-  try {
-    final interfaces = await NetworkInterface.list(
-      includeLoopback: false,
-      type: InternetAddressType.IPv4,
-    );
-    for (final iface in interfaces) {
-      for (final address in iface.addresses) {
-        if (privateV4(address)) found.add(LanAddr(address.address, iface.name));
-      }
-    }
-  } on OSError {
-    // A machine with no networking at all still has a console worth opening;
-    // it just has no address to offer a phone.
-    return const [];
-  }
-  return orderLanAddrs(found);
-}
-
-/// Moves the virtual interfaces to the back, leaving the order the system gave
-/// everything else — that order is the machine's own opinion about which
-/// network matters, and this has no better one.
-List<LanAddr> orderLanAddrs(List<LanAddr> addrs) => [
-  ...addrs.where((a) => !virtualIface(a.iface)),
-  ...addrs.where((a) => virtualIface(a.iface)),
-];
-
-/// Recognises the interfaces that exist for software on this machine to talk
-/// to itself. Named by prefix because that is how the tools that create them
-/// name them, and a phone can reach none of them.
-bool virtualIface(String name) => const [
-  'docker',
-  'br-',
-  'bridge',
-  'veth',
-  'virbr',
-  'vboxnet',
-  'vmnet',
-  'tun',
-  'tap',
-].any(name.startsWith);
-
 /// What the Address menu offers.
 ///
 /// The two non-addresses first, because they are the two decisions: only this
@@ -116,8 +53,7 @@ List<LanAddr> pairingHosts(String addr, List<LanAddr> lan) {
   final (host, _) = splitBind(addr);
   if (host.isEmpty) return lan;
 
-  final ip = InternetAddress.tryParse(host);
-  if (ip != null && (ip.isLoopback || _unspecified(ip))) return lan;
+  if (isLoopbackHost(host) || isUnspecifiedHost(host)) return lan;
 
   return [LanAddr(host), ...lan.where((h) => h.ip != host)];
 }
@@ -142,14 +78,44 @@ String reachableUrl(String addr, List<LanAddr> lan, {bool secure = false}) {
   if (host.isEmpty || port.isEmpty) return '';
   final scheme = secure ? 'https' : 'http';
 
-  final ip = InternetAddress.tryParse(host);
-  if (ip == null) return '$scheme://$host:$port';
-  if (!ip.isLoopback && !_unspecified(ip)) return '$scheme://$host:$port';
+  if (!isLoopbackHost(host) && !isUnspecifiedHost(host)) {
+    return '$scheme://$host:$port';
+  }
 
   if (lan.isEmpty) return '';
   return '$scheme://${lan.first.ip}:$port';
 }
 
+/// 127.0.0.0/8 and ::1. A hostname is not loopback even when it resolves to
+/// it: only a literal address is read here, as `InternetAddress.tryParse` did,
+/// because this code also runs in a browser, which has no resolver to ask.
+bool isLoopbackHost(String host) {
+  final v4 = _parseV4(host);
+  if (v4 != null) return v4[0] == 127;
+  final v6 = _parseV6(host);
+  return v6 != null && v6.take(7).every((s) => s == 0) && v6[7] == 1;
+}
+
 /// 0.0.0.0 and ::, which mean "every interface" and name none of them.
-bool _unspecified(InternetAddress ip) =>
-    ip.address == '0.0.0.0' || ip.address == '::';
+bool isUnspecifiedHost(String host) {
+  final v4 = _parseV4(host);
+  if (v4 != null) return v4.every((b) => b == 0);
+  final v6 = _parseV6(host);
+  return v6 != null && v6.every((s) => s == 0);
+}
+
+List<int>? _parseV4(String host) {
+  try {
+    return Uri.parseIPv4Address(host);
+  } on FormatException {
+    return null;
+  }
+}
+
+List<int>? _parseV6(String host) {
+  try {
+    return Uri.parseIPv6Address(host);
+  } on FormatException {
+    return null;
+  }
+}

@@ -3,8 +3,8 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:summareader_ui/summareader_ui.dart';
 
-import 'pairing_dialogs.dart';
-import 'version.dart';
+import '../screens/pairing_dialogs.dart';
+import '../screens/version.dart';
 
 /// The question asked once, before the window is any use.
 ///

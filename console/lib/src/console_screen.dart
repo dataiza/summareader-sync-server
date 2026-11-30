@@ -4,18 +4,19 @@ import 'dart:ui' show AppExitResponse;
 
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
-import 'package:summareader_ui/summareader_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
-import 'addresses.dart';
+import '../screens/addresses.dart';
+import '../screens/api.dart';
+import '../screens/console_view.dart';
+import '../screens/device_dialogs.dart';
+import '../screens/pairing_dialogs.dart';
 import 'config.dart';
+import 'lan.dart';
 import 'desktop_entry.dart';
 import 'first_run.dart';
 import 'updates.dart';
-import 'console_view.dart';
-import 'pairing_dialogs.dart';
 import 'second_launch.dart';
-import '../screens/api.dart';
 import 'server.dart';
 import 'service.dart';
 
@@ -922,97 +923,19 @@ class _ConsoleScreenState extends State<ConsoleScreen>
     await _refresh();
   }
 
-  /// Renames a device from the operator's side.
-  ///
-  /// The server refuses a name another device on the same library already
-  /// answers to, and that refusal is the one worth showing rather than
-  /// swallowing — it is the whole reason somebody is renaming.
-  Future<void> _renameDevice(PairedDevice device) async {
-    final controller = TextEditingController(text: device.label);
-    String? problem;
-    await showConsoleDialog(
-      context,
-      'Rename this device',
-      StatefulBuilder(
-        builder: (context, setInner) => Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Text(
-              'What the other devices will see this one called.',
-              style: Ar.bodyStyle(13.5, color: Ar.dim(0.7)),
-            ),
-            const SizedBox(height: 12),
-            ArField(controller: controller, background: Ar.neutral100),
-            if (problem != null) ...[
-              const SizedBox(height: 10),
-              Text(problem!, style: Ar.bodyStyle(13)),
-            ],
-            const SizedBox(height: 16),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.end,
-              children: [
-                PillButton(
-                  label: 'Rename',
-                  onTap: () async {
-                    final failed = await _server.rename(
-                      device.id,
-                      controller.text.trim(),
-                    );
-                    if (failed == null) {
-                      if (context.mounted) Navigator.of(context).pop();
-                      await _refresh();
-                      return;
-                    }
-                    setInner(() => problem = failed);
-                  },
-                ),
-              ],
-            ),
-          ],
-        ),
-      ),
-    );
-  }
+  Future<void> _renameDevice(PairedDevice device) => askRename(
+    context,
+    device,
+    rename: (label) => _server.rename(device.id, label),
+    done: _refresh,
+  );
 
-  /// Stops a device syncing, after saying what that does and does not do.
-  Future<void> _revokeDevice(PairedDevice device) async {
-    final name = device.label.isEmpty ? device.id : device.label;
-    await showConsoleDialog(
-      context,
-      'Stop $name syncing?',
-      Builder(
-        builder: (dialogContext) => Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Text(
-              'It will not be able to sync again without being paired afresh.\n\n'
-              'What it already downloaded stays on it. It holds its own copy of '
-              'the key, and nothing here can reach that — stopping a device is '
-              'about this server, not about the device.',
-              style: Ar.bodyStyle(13.5, color: Ar.dim(0.7), height: 1.55),
-            ),
-            const SizedBox(height: 16),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.end,
-              children: [
-                PillButton(
-                  label: 'Stop it',
-                  onTap: () async {
-                    final navigator = Navigator.of(dialogContext);
-                    await _server.revoke(device.id);
-                    navigator.pop();
-                    await _refresh();
-                  },
-                ),
-              ],
-            ),
-          ],
-        ),
-      ),
-    );
-  }
+  Future<void> _revokeDevice(PairedDevice device) => askRevoke(
+    context,
+    device,
+    revoke: () => _server.revoke(device.id),
+    done: _refresh,
+  );
 
   /// Lets a stopped device sync again. No question asked: it undoes something
   /// rather than doing something, and it takes one press to undo again.
@@ -1021,47 +944,12 @@ class _ConsoleScreenState extends State<ConsoleScreen>
     await _refresh();
   }
 
-  /// Forgets a device. Asked first, because this one cannot be undone.
-  Future<void> _removeDevice(PairedDevice device) async {
-    final name = device.label.isEmpty ? device.id : device.label;
-    await showConsoleDialog(
-      context,
-      'Forget $name?',
-      Builder(
-        builder: (dialogContext) => Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Text(
-              'Its token goes with it, so it cannot be resumed — it would '
-              'have to pair again from another device.\n\n'
-              'Stopping keeps the row and can be undone, and is the better '
-              'answer for a device somebody still has. This is for one that '
-              'is gone.\n\n'
-              'What it already downloaded stays on it either way. It holds '
-              'its own copy of the key, and nothing here can reach that.',
-              style: Ar.bodyStyle(13.5, color: Ar.dim(0.7), height: 1.55),
-            ),
-            const SizedBox(height: 16),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.end,
-              children: [
-                PillButton(
-                  label: 'Forget it',
-                  onTap: () async {
-                    final navigator = Navigator.of(dialogContext);
-                    await _server.remove(device.id);
-                    navigator.pop();
-                    await _refresh();
-                  },
-                ),
-              ],
-            ),
-          ],
-        ),
-      ),
-    );
-  }
+  Future<void> _removeDevice(PairedDevice device) => askRemove(
+    context,
+    device,
+    remove: () => _server.remove(device.id),
+    done: _refresh,
+  );
 
   @override
   Widget build(BuildContext context) => ConsoleView(
@@ -1132,58 +1020,4 @@ String _id(String flag) {
   final result = Process.runSync('id', [flag]);
   final value = (result.stdout as String).trim();
   return value.isEmpty ? '0' : value;
-}
-
-/// How often the console asks the running server for its counts.
-///
-/// Thirty seconds, not the two it used to be. The server computes its counts
-/// at most once a minute (stats.go), so asking more often only re-reads the
-/// same answer, and every action that changes something here refreshes at
-/// once anyway.
-const pollEvery = Duration(seconds: 30);
-
-/// The console's periodic refresh, which runs only while the window can be
-/// seen.
-///
-/// A minimised or hidden window has nobody reading it, and each tick is two
-/// requests to the server and a walk of the data directory. Unfocused but
-/// visible ([AppLifecycleState.inactive]) still polls: a console left open on
-/// a second screen is being watched.
-class Poll {
-  Poll(this.tick, {this.every = pollEvery});
-
-  final void Function() tick;
-  final Duration every;
-  Timer? _timer;
-
-  /// Whether the periodic tick is running.
-  bool get active => _timer != null;
-
-  void start() {
-    _timer?.cancel();
-    _timer = Timer.periodic(every, (_) => tick());
-  }
-
-  void stop() {
-    _timer?.cancel();
-    _timer = null;
-  }
-
-  /// Follows the window: stops when it is hidden, and on coming back refreshes
-  /// once at once, because what is on screen is as old as the time it was
-  /// away.
-  void lifecycle(AppLifecycleState state) {
-    switch (state) {
-      case AppLifecycleState.resumed:
-      case AppLifecycleState.inactive:
-        if (!active) {
-          tick();
-          start();
-        }
-      case AppLifecycleState.hidden:
-      case AppLifecycleState.paused:
-      case AppLifecycleState.detached:
-        stop();
-    }
-  }
 }

@@ -9,10 +9,10 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:summareader_sync_console/src/config.dart';
 import 'package:summareader_sync_console/src/console_screen.dart';
-import 'package:summareader_sync_console/src/console_view.dart';
+import 'package:summareader_sync_console/screens/console_view.dart';
 import 'package:summareader_sync_console/src/desktop_entry.dart';
 import 'package:summareader_sync_console/src/updates.dart';
-import 'package:summareader_sync_console/src/version.dart';
+import 'package:summareader_sync_console/screens/version.dart';
 
 String _release(String tag, {List<String> assets = const ['x.AppImage']}) =>
     jsonEncode({

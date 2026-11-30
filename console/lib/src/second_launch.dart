@@ -13,7 +13,7 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 
 import 'updates.dart';
-import 'version.dart';
+import '../screens/version.dart';
 
 /// The runner's side is `my_application_command_line` in
 /// linux/runner/my_application.cc.

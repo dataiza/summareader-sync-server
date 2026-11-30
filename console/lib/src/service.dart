@@ -4,7 +4,7 @@ import 'dart:math';
 
 import 'package:flutter/foundation.dart' show kDebugMode;
 
-import 'addresses.dart';
+import '../screens/addresses.dart' show splitBind;
 
 /// Leaving the server running when the console is closed, as a systemd *user*
 /// service — the same thing scripts/install.sh does, written from the console

@@ -7,7 +7,7 @@ import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:http/io_client.dart';
 
 import '../screens/api.dart';
-import 'addresses.dart';
+import '../screens/addresses.dart' show splitBind;
 import 'service.dart';
 
 /// The server's certificate, beside its database. The server makes it on its
@@ -35,15 +35,6 @@ String? certificateFingerprint(String dir) {
   } on FormatException {
     return null;
   }
-}
-
-/// The same value for a person to compare against what a device shows: upper
-/// case, in pairs.
-String displayFingerprint(String fingerprint) {
-  final upper = fingerprint.toUpperCase();
-  return [
-    for (var i = 0; i + 1 < upper.length; i += 2) upper.substring(i, i + 2),
-  ].join(':');
 }
 
 /// A client that accepts exactly the certificate whose fingerprint is

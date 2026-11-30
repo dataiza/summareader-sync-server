@@ -1,3 +1,4 @@
+import 'dart:async';
 // AppExitResponse lives here rather than in the widgets layer.
 import 'dart:ui' show AppExitResponse;
 
@@ -5,12 +6,16 @@ import 'package:flutter/material.dart';
 import 'package:summareader_ui/summareader_ui.dart';
 
 import 'addresses.dart';
-import 'updates.dart';
-import 'version.dart';
+import 'api.dart';
 import 'format.dart';
 import 'pairing.dart';
-import '../screens/api.dart';
-import 'server.dart';
+import 'version.dart';
+
+/// A release, reduced to the things worth acting on: its version, its image,
+/// and the signed manifest that vouches for the image (card 719). The manifest
+/// and its signature are null for a release made before releases were signed,
+/// which [replaceRunningImage] then refuses.
+typedef Release = ({String version, Uri image, Uri? sums, Uri? signature});
 
 /// Everything the console is drawn from: a handful of strings, a handful of
 /// flags, and the device list.
@@ -1211,4 +1216,58 @@ class _PortFieldState extends State<_PortField> with _CommitsOnLeaving {
     background: Ar.neutral100,
     onSubmitted: submit,
   );
+}
+
+/// How often the console asks the running server for its counts.
+///
+/// Thirty seconds, not the two it used to be. The server computes its counts
+/// at most once a minute (stats.go), so asking more often only re-reads the
+/// same answer, and every action that changes something here refreshes at
+/// once anyway.
+const pollEvery = Duration(seconds: 30);
+
+/// The console's periodic refresh, which runs only while the window can be
+/// seen.
+///
+/// A minimised or hidden window has nobody reading it, and each tick is two
+/// requests to the server and a walk of the data directory. Unfocused but
+/// visible ([AppLifecycleState.inactive]) still polls: a console left open on
+/// a second screen is being watched.
+class Poll {
+  Poll(this.tick, {this.every = pollEvery});
+
+  final void Function() tick;
+  final Duration every;
+  Timer? _timer;
+
+  /// Whether the periodic tick is running.
+  bool get active => _timer != null;
+
+  void start() {
+    _timer?.cancel();
+    _timer = Timer.periodic(every, (_) => tick());
+  }
+
+  void stop() {
+    _timer?.cancel();
+    _timer = null;
+  }
+
+  /// Follows the window: stops when it is hidden, and on coming back refreshes
+  /// once at once, because what is on screen is as old as the time it was
+  /// away.
+  void lifecycle(AppLifecycleState state) {
+    switch (state) {
+      case AppLifecycleState.resumed:
+      case AppLifecycleState.inactive:
+        if (!active) {
+          tick();
+          start();
+        }
+      case AppLifecycleState.hidden:
+      case AppLifecycleState.paused:
+      case AppLifecycleState.detached:
+        stop();
+    }
+  }
 }
