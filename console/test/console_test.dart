@@ -16,6 +16,7 @@ import 'package:summareader_sync_console/src/first_run.dart';
 import 'package:summareader_sync_console/src/format.dart';
 import 'package:summareader_sync_console/src/pairing.dart';
 import 'package:summareader_sync_console/src/pairing_dialogs.dart';
+import 'package:summareader_sync_console/screens/api.dart';
 import 'package:summareader_sync_console/src/server.dart';
 import 'package:summareader_sync_console/src/service.dart';
 

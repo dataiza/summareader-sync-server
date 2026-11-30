@@ -15,6 +15,7 @@ import 'updates.dart';
 import 'console_view.dart';
 import 'pairing_dialogs.dart';
 import 'second_launch.dart';
+import '../screens/api.dart';
 import 'server.dart';
 import 'service.dart';
 

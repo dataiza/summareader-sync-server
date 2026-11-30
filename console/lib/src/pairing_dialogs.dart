@@ -9,6 +9,7 @@ import 'package:summareader_ui/summareader_ui.dart';
 import 'addresses.dart';
 import 'format.dart';
 import 'pairing.dart';
+import '../screens/api.dart';
 import 'server.dart';
 
 /// The shell every dialog in this console sits in, so they read as pages of it

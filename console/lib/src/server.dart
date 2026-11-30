@@ -4,60 +4,11 @@ import 'dart:io';
 
 import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart' show kDebugMode;
+import 'package:http/io_client.dart';
 
+import '../screens/api.dart';
 import 'addresses.dart';
 import 'service.dart';
-
-/// One paired device, as /overview reports it.
-class PairedDevice {
-  const PairedDevice({
-    required this.id,
-    this.label = '',
-    this.revoked = false,
-    this.lastSeen = '',
-    this.client = '',
-    this.entries = 0,
-  });
-
-  factory PairedDevice.fromJson(Map<String, dynamic> json) => PairedDevice(
-    id: json['id'] as String? ?? '',
-    label: json['label'] as String? ?? '',
-    revoked: json['revoked'] as bool? ?? false,
-    lastSeen: json['last_seen'] as String? ?? '',
-    client: json['client'] as String? ?? '',
-    entries: (json['entries'] as num?)?.toInt() ?? 0,
-  );
-
-  final String id;
-  final String label;
-  final bool revoked;
-  final String lastSeen;
-
-  /// Which build of the app it last said it was, already as the server
-  /// words it (card 1004); empty until it has said.
-  final String client;
-  final int entries;
-}
-
-/// What `first-device --json` prints: an account, a device, and the one token
-/// that device will ever be shown.
-class FirstDevice {
-  const FirstDevice({
-    required this.accountId,
-    required this.deviceId,
-    required this.token,
-  });
-
-  factory FirstDevice.fromJson(Map<String, dynamic> json) => FirstDevice(
-    accountId: json['account_id'] as String? ?? '',
-    deviceId: json['device_id'] as String? ?? '',
-    token: json['token'] as String? ?? '',
-  );
-
-  final String accountId;
-  final String deviceId;
-  final String token;
-}
 
 /// The server's certificate, beside its database. The server makes it on its
 /// first start; see tls.go. Card 713.
@@ -209,14 +160,17 @@ class SyncServer {
   /// opened. See [certificateFingerprint].
   String? get fingerprint => certificateFingerprint(dir);
 
-  /// Where a request goes, and over what. https and pinned once the server
-  /// has a certificate; plain only for one that has none.
-  (HttpClient, Uri) _connect(String path) {
+  /// Runs one request over a client pinned to the server's certificate, https
+  /// once the server has one and plain only for a server that has none.
+  Future<T> _asking<T>(String token, Future<T> Function(ServerApi api) ask) {
     final pin = fingerprint;
-    return (
-      pinnedClient(pin),
-      Uri.parse('${pin == null ? 'http' : 'https'}://$addr$path'),
+    final client = IOClient(pinnedClient(pin));
+    final api = ServerApi(
+      client,
+      Uri.parse('${pin == null ? 'http' : 'https'}://$addr'),
+      token,
     );
+    return ask(api).whenComplete(client.close);
   }
 
   /// Whether something is already answering on this address.
@@ -229,7 +183,8 @@ class SyncServer {
   /// without a credential: a server somebody else started holds a different
   /// metrics token, and asking an authenticated route would read "nothing is
   /// there" for a server that plainly is.
-  Future<bool> healthy() async => await _text('/instance') != null;
+  Future<bool> healthy() async =>
+      await _asking(tokens.metrics, (api) => api.text('/instance')) != null;
 
   Future<void> start() async {
     if (managed) {
@@ -292,38 +247,13 @@ class SyncServer {
   /// Null when it is not up or will not answer. Errors are silence rather than
   /// a dialog: this runs on every poll, and a server that is down is
   /// already saying so on the line above.
-  Future<Map<String, dynamic>?> overview() async => _get('/overview');
+  Future<Map<String, dynamic>?> overview() =>
+      _asking(tokens.metrics, (api) => api.getJson('/overview'));
 
   /// The Prometheus text, for the two numbers /overview does not carry in the
   /// same shape. One request, parsed for what it needs.
-  Future<String?> metrics() async => _text('/metrics');
-
-  Future<String?> _text(String path) async {
-    final (client, url) = _connect(path);
-    try {
-      final request = await client.getUrl(url);
-      request.headers.set('Authorization', 'Bearer ${tokens.metrics}');
-      final response = await request.close().timeout(
-        const Duration(seconds: 2),
-      );
-      if (response.statusCode != HttpStatus.ok) {
-        await response.drain<void>();
-        return null;
-      }
-      // The body has its own deadline. request.close() only gets as far as the
-      // headers, so an address that answers and then stops talking left this
-      // waiting for as long as it cared to — on the poll that is a tick that
-      // never finishes, and on a button it is the button.
-      return await response
-          .transform(utf8.decoder)
-          .join()
-          .timeout(const Duration(seconds: 2));
-    } on Exception {
-      return null;
-    } finally {
-      client.close(force: true);
-    }
-  }
+  Future<String?> metrics() =>
+      _asking(tokens.metrics, (api) => api.text('/metrics'));
 
   /// Renames a device. True when the server took it.
   ///
@@ -331,23 +261,23 @@ class SyncServer {
   /// waiting to see whether it worked, and "the name is already used" is the
   /// answer they most need.
   Future<String?> rename(String deviceId, String label) =>
-      _post('/operator/rename', {'device': deviceId, 'label': label});
+      _asking(tokens.operator, (api) => api.rename(deviceId, label));
 
   /// Stops a device syncing. Null on success, otherwise what went wrong.
   ///
   /// Reversible — see [resume]. The device keeps its own token, so nothing has
   /// to be carried back to it.
   Future<String?> revoke(String deviceId) =>
-      _post('/operator/revoke', {'device': deviceId});
+      _asking(tokens.operator, (api) => api.revoke(deviceId));
 
   /// Lets a stopped device sync again.
   Future<String?> resume(String deviceId) =>
-      _post('/operator/resume', {'device': deviceId});
+      _asking(tokens.operator, (api) => api.resume(deviceId));
 
   /// Forgets a device entirely. Its token goes with it, so it cannot be
   /// resumed — it would have to pair again.
   Future<String?> remove(String deviceId) =>
-      _post('/operator/remove', {'device': deviceId});
+      _asking(tokens.operator, (api) => api.remove(deviceId));
 
   /// Enrols another device and hands back its token.
   ///
@@ -356,72 +286,8 @@ class SyncServer {
   /// enough for a device that already holds this library's key and is being
   /// let back in, and not enough for one that has never seen it. The dialog
   /// says which.
-  Future<FirstDevice?> enrol(String label) async {
-    final body = await _postJson('/operator/enroll', {'label': label});
-    if (body == null) return null;
-    return FirstDevice.fromJson(body);
-  }
-
-  Future<Map<String, dynamic>?> _postJson(
-    String path,
-    Map<String, String> body,
-  ) async {
-    final (client, url) = _connect(path);
-    try {
-      final request = await client.postUrl(url);
-      request.headers.set('Authorization', 'Bearer ${tokens.operator}');
-      request.headers.contentType = ContentType.json;
-      request.write(jsonEncode(body));
-      final response = await request.close().timeout(
-        const Duration(seconds: 5),
-      );
-      final text = await response.transform(utf8.decoder).join();
-      if (response.statusCode != HttpStatus.ok) return null;
-      return jsonDecode(text) as Map<String, dynamic>;
-    } on Exception {
-      return null;
-    } finally {
-      client.close(force: true);
-    }
-  }
-
-  /// Null when it worked, otherwise a sentence to show.
-  Future<String?> _post(String path, Map<String, String> body) async {
-    final (client, url) = _connect(path);
-    try {
-      final request = await client.postUrl(url);
-      request.headers.set('Authorization', 'Bearer ${tokens.operator}');
-      request.headers.contentType = ContentType.json;
-      request.write(jsonEncode(body));
-      final response = await request.close().timeout(
-        const Duration(seconds: 5),
-      );
-      final text = await response.transform(utf8.decoder).join();
-      if (response.statusCode == HttpStatus.ok) return null;
-      try {
-        final decoded = jsonDecode(text) as Map<String, dynamic>;
-        final message = decoded['error'];
-        if (message is String && message.isNotEmpty) return message;
-      } on FormatException {
-        // Fall through to the status line, which is better than nothing.
-      }
-      return 'the server refused that (${response.statusCode})';
-    } on Exception {
-      return 'could not reach the server';
-    } finally {
-      client.close(force: true);
-    }
-  }
-
-  Future<Map<String, dynamic>?> _get(String path) async {
-    final body = await _text(path);
-    if (body == null) return null;
-    try {
-      return jsonDecode(body) as Map<String, dynamic>;
-    } on FormatException {
-      return null;
-    }
-  }
+  Future<FirstDevice?> enrol(String label) =>
+      _asking(tokens.operator, (api) => api.enrol(label));
 }
 
 /// Why the console will not start the server on its own, or null when it may.

@@ -9,6 +9,7 @@ import 'updates.dart';
 import 'version.dart';
 import 'format.dart';
 import 'pairing.dart';
+import '../screens/api.dart';
 import 'server.dart';
 
 /// Everything the console is drawn from: a handful of strings, a handful of
