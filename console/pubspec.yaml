@@ -32,6 +32,11 @@ dependencies:
   # Dart's own libraries have no signature scheme; the same major as the app's.
   cryptography: ^2.9.0
 
+  # The browser's own storage, for the web page's kept password, which only
+  # lib/main_web.dart reads. Already in the lock through url_launcher; named
+  # here because code that imports a package must depend on it.
+  web: ^1.1.0
+
 dev_dependencies:
   flutter_test:
     sdk: flutter

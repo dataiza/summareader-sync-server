@@ -1,0 +1,362 @@
+import 'dart:convert';
+
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:summareader_sync_console/screens/pairing.dart';
+import 'package:summareader_sync_console/screens/session.dart';
+import 'package:summareader_sync_console/screens/web_console.dart';
+
+final _t = DateTime.fromMillisecondsSinceEpoch(1764500000000);
+
+Map<String, dynamic> _wipe({
+  bool running = false,
+  bool done = false,
+  int entries = 0,
+  int blobs = 0,
+}) => {
+  'running': running,
+  'done': done,
+  'entries_total': 4,
+  'entries_removed': entries,
+  'blobs_total': 1,
+  'blobs_removed': blobs,
+};
+
+/// The server as the page sees it: answers by path, and only to the bearer
+/// `good`.
+class _Server {
+  List<Map<String, dynamic>> devices = [
+    {'id': 'd1', 'label': 'Phone', 'entries': 3},
+    {'id': 'd2', 'label': 'Laptop', 'entries': 1},
+  ];
+
+  /// What `/operator/devices` does instead of answering: a status, or null
+  /// for an unreachable server.
+  int? devicesStatus = 200;
+
+  (int, Map<String, dynamic>)? pairAnswer;
+
+  /// Answers to `GET /operator/wipe`, in turn; the last one repeats.
+  List<Map<String, dynamic>> wipes = [_wipe()];
+
+  final posts = <(String, Object?)>[];
+
+  late final http.Client client = MockClient((request) async {
+    if (request.headers['Authorization'] != 'Bearer good') {
+      return http.Response('{"error":"unauthorized"}', 401);
+    }
+    final path = request.url.path;
+    if (request.method == 'POST') {
+      posts.add((path, jsonDecode(request.body)));
+    }
+    final (status, body) = switch ((request.method, path)) {
+      ('GET', '/operator/pairing') => (
+        200,
+        <String, dynamic>{'libraries': 1, 'fingerprint': 'ab' * 32},
+      ),
+      ('GET', '/operator/devices') => switch (devicesStatus) {
+        null => throw http.ClientException('down'),
+        200 => (
+          200,
+          <String, dynamic>{
+            'devices': devices,
+            'entries': 4,
+            'bytes': 2048,
+            'computed_at': '2026-11-30T10:00:00Z',
+            'accounts': 1,
+          },
+        ),
+        final other => (other, <String, dynamic>{}),
+      },
+      ('POST', '/operator/pairing') => pairAnswer!,
+      ('POST', '/operator/wipe') => (202, _wipe(running: true)),
+      ('GET', '/operator/wipe') => (
+        200,
+        wipes.length > 1 ? wipes.removeAt(0) : wipes.single,
+      ),
+      _ => (404, <String, dynamic>{}),
+    };
+    return http.Response.bytes(utf8.encode(jsonEncode(body)), status);
+  });
+}
+
+class _Harness {
+  _Harness(this.server, {this.stored});
+
+  final _Server server;
+  String? stored;
+  final saves = <String?>[];
+  var clock = _t;
+
+  Widget get widget => MaterialApp(
+    home: Scaffold(
+      body: WebConsole(
+        client: server.client,
+        base: Uri.parse('https://sync.example:8099/'),
+        load: () => stored,
+        save: (value) {
+          saves.add(value);
+          stored = value;
+        },
+        now: () => clock,
+      ),
+    ),
+  );
+}
+
+Future<_Harness> _open(
+  WidgetTester tester, {
+  _Server? server,
+  String? stored,
+}) async {
+  // Tall enough that the wipe section is on screen without scrolling.
+  tester.view.physicalSize = const Size(1200, 3000);
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.reset);
+  final h = _Harness(server ?? _Server(), stored: stored);
+  await tester.pumpWidget(h.widget);
+  await tester.pump();
+  // Unmounted before the test ends, so the page's timers are stopped.
+  addTearDown(() => tester.pumpWidget(const SizedBox()));
+  return h;
+}
+
+Future<void> _login(WidgetTester tester, String password) async {
+  await tester.enterText(find.byType(TextField), password);
+  await tester.tap(find.text('Continue'));
+  await tester.pump();
+  await tester.pump();
+}
+
+void main() {
+  testWidgets('the wrong password is refused and forgotten', (tester) async {
+    final h = await _open(tester);
+    await _login(tester, 'bad');
+    expect(find.text('Wrong password.'), findsOneWidget);
+    expect(h.saves.last, isNull);
+  });
+
+  testWidgets('the right one opens the page', (tester) async {
+    final h = await _open(tester);
+    await _login(tester, 'good');
+    expect(find.text('Devices'), findsOneWidget);
+    expect(find.text('Phone'), findsOneWidget);
+    expect(find.text('Laptop'), findsOneWidget);
+    final kept = Session.decode(h.saves.last)!;
+    expect(kept.password, 'good');
+    expect(kept.idle, const Duration(minutes: 60));
+  });
+
+  testWidgets('a kept password within the idle limit opens without asking', (
+    tester,
+  ) async {
+    await _open(
+      tester,
+      stored: Session(
+        'good',
+        const Duration(minutes: 60),
+        _t.subtract(const Duration(minutes: 10)),
+      ).encode(),
+    );
+    await tester.pump();
+    expect(find.text('Continue'), findsNothing);
+    expect(find.text('Phone'), findsOneWidget);
+  });
+
+  testWidgets('an expired one asks again', (tester) async {
+    final h = await _open(
+      tester,
+      stored: Session(
+        'good',
+        const Duration(minutes: 60),
+        _t.subtract(const Duration(minutes: 61)),
+      ).encode(),
+    );
+    await tester.pump();
+    expect(find.text('Continue'), findsOneWidget);
+    expect(find.text('Phone'), findsNothing);
+    expect(h.saves.last, isNull);
+  });
+
+  testWidgets('a 401 on any later request logs out', (tester) async {
+    final server = _Server();
+    final h = await _open(tester, server: server);
+    await _login(tester, 'good');
+    server.devicesStatus = 401;
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pump();
+    expect(find.text('Continue'), findsOneWidget);
+    expect(h.saves.last, isNull);
+  });
+
+  testWidgets('an unreachable server keeps the list and does not log out', (
+    tester,
+  ) async {
+    final server = _Server();
+    final h = await _open(tester, server: server);
+    await _login(tester, 'good');
+    server.devicesStatus = null;
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pump();
+    expect(find.text('Phone'), findsOneWidget);
+    expect(find.text('The server did not answer.'), findsOneWidget);
+    expect(h.saves, isNot(contains(null)));
+  });
+
+  testWidgets('refreshing is not activity', (tester) async {
+    final h = await _open(tester);
+    await _login(tester, 'good');
+    for (var i = 0; i < 3; i++) {
+      h.clock = h.clock.add(const Duration(seconds: 5));
+      await tester.pump(const Duration(seconds: 5));
+    }
+    expect(Session.decode(h.saves.last)!.last, _t);
+  });
+
+  testWidgets('a click is activity', (tester) async {
+    final h = await _open(tester);
+    await _login(tester, 'good');
+    h.clock = _t.add(const Duration(minutes: 1));
+    await tester.tap(find.text('Devices'));
+    expect(Session.decode(h.saves.last)!.last, h.clock);
+  });
+
+  testWidgets('idle logout happens with the tab open', (tester) async {
+    final h = await _open(tester);
+    await _login(tester, 'good');
+    h.clock = _t.add(const Duration(minutes: 61));
+    await tester.pump(const Duration(seconds: 30));
+    await tester.pump();
+    expect(find.text('Continue'), findsOneWidget);
+    expect(h.saves.last, isNull);
+  });
+
+  testWidgets('pairing draws the server\'s code', (tester) async {
+    final copied = <String>[];
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      SystemChannels.platform,
+      (call) async {
+        if (call.method == 'Clipboard.setData') {
+          copied.add((call.arguments as Map)['text'] as String);
+        }
+        return null;
+      },
+    );
+    addTearDown(
+      () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        null,
+      ),
+    );
+    final payload = pairingPayload(
+      'https://sync.example:8099',
+      'tok',
+      fingerprint: 'ab' * 32,
+    );
+    final server = _Server()
+      ..devices = []
+      ..pairAnswer = (
+        200,
+        {
+          'first': true,
+          'server': 'https://sync.example:8099',
+          'payload': payload,
+          'qr_svg': '<svg/>',
+          'fingerprint': 'ab' * 32,
+        },
+      );
+    final h = await _open(tester, server: server);
+    await _login(tester, 'good');
+    await tester.tap(find.text('Create first device'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(server.posts.single.$1, '/operator/pairing');
+    expect(server.posts.single.$2, {'label': 'A new device'});
+    // QrImageView keeps its data private, so the code is read where the same
+    // value is copied: the button beside it.
+    await tester.tap(find.text('Copy code'));
+    await tester.pump();
+    expect(copied.single, payload);
+    await tester.pump(const Duration(seconds: 61));
+
+    // Signed out with the code still on screen: the code goes too.
+    h.clock = _t.add(const Duration(minutes: 61));
+    await tester.pump(const Duration(seconds: 30));
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.text('Copy code'), findsNothing);
+    expect(find.text('Continue'), findsOneWidget);
+  });
+
+  testWidgets('two libraries: the refusal is shown', (tester) async {
+    final server = _Server()
+      ..pairAnswer = (
+        409,
+        {'error': 'more than one library here — use the console'},
+      );
+    await _open(tester, server: server);
+    await _login(tester, 'good');
+    await tester.tap(find.text('Add a device'));
+    await tester.pump();
+    await tester.pump();
+    expect(
+      find.text('more than one library here — use the console'),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('a wipe asks for the word, then follows the progress', (
+    tester,
+  ) async {
+    final server = _Server()
+      ..wipes = [
+        _wipe(),
+        _wipe(running: true, entries: 2),
+        _wipe(done: true, entries: 4, blobs: 1),
+      ];
+    await _open(tester, server: server);
+    await _login(tester, 'good');
+
+    Future<void> answer(String word) async {
+      await tester.tap(find.text('Delete synced data…'));
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.enterText(
+        find.descendant(
+          of: find.byType(Dialog),
+          matching: find.byType(TextField),
+        ),
+        word,
+      );
+      await tester.tap(find.text('Delete'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+    }
+
+    await answer('nope');
+    expect(find.textContaining('the word was not'), findsOneWidget);
+    expect(server.posts.where((p) => p.$1 == '/operator/wipe'), isEmpty);
+
+    await answer('delete');
+    expect(server.posts.last.$1, '/operator/wipe');
+    expect(server.posts.last.$2, {'confirm': 'delete'});
+    expect(
+      find.text('Deleted 2 of 4 entries, 0 of 1 picture.'),
+      findsOneWidget,
+    );
+    expect(find.byType(LinearProgressIndicator), findsOneWidget);
+    await tester.pump(const Duration(milliseconds: 500));
+    await tester.pump();
+    expect(find.text('Deleted 4 entries and 1 picture.'), findsOneWidget);
+    expect(find.byType(LinearProgressIndicator), findsNothing);
+  });
+
+  testWidgets('a wipe already running is followed on entry', (tester) async {
+    final server = _Server()..wipes = [_wipe(running: true, entries: 1)];
+    await _open(tester, server: server);
+    await _login(tester, 'good');
+    await tester.pump();
+    expect(find.byType(LinearProgressIndicator), findsOneWidget);
+  });
+}
