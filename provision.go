@@ -67,6 +67,34 @@ type Device struct {
 	// from since the column existed. Absent rather than zero, so a client can
 	// say "not since we started recording" instead of 1 January year one.
 	LastSeen string `json:"last_seen,omitempty"`
+	// The device that enrolled this one, or "operator" when the operator page
+	// did. Empty for a first device and for one that joined with a recovery
+	// code, which nobody enrolled.
+	EnrolledBy string `json:"enrolled_by,omitempty"`
+}
+
+// createAccountFor is createAccount for a request: with no caller it makes
+// the server's first account and refuses (ErrNoAccount) once one exists.
+//
+// Counted and created in one transaction, so two strangers reaching an empty
+// server at once make one account, not two.
+func createAccountFor(app core.App, callerAccount, deviceLabel string) (*Device, error) {
+	var device *Device
+	err := app.RunInTransaction(func(tx core.App) error {
+		if callerAccount == "" {
+			n, err := tx.CountRecords(collAccounts)
+			if err != nil {
+				return err
+			}
+			if n > 0 {
+				return ErrNoAccount
+			}
+		}
+		var err error
+		device, err = createAccount(tx, "", deviceLabel)
+		return err
+	})
+	return device, err
 }
 
 // createAccount makes an account and its first device.
@@ -189,7 +217,7 @@ func freeLabel(app core.App, accountID, want string) (string, error) {
 // carries the master key — which is what makes the library readable — but the
 // new device still needs its own *server* token, and this is where it comes
 // from. Separate tokens are what make revoking one device possible at all.
-func enrollDevice(app core.App, accountID, label string) (*Device, error) {
+func enrollDevice(app core.App, accountID, label, enrolledBy string) (*Device, error) {
 	token, err := newToken()
 	if err != nil {
 		return nil, err
@@ -215,6 +243,7 @@ func enrollDevice(app core.App, accountID, label string) (*Device, error) {
 	record.Set("token", hashToken(token))
 	record.Set("label", label)
 	record.Set("revoked", false)
+	record.Set("enrolled_by", enrolledBy)
 	if err := app.Save(record); err != nil {
 		return nil, err
 	}
@@ -316,11 +345,12 @@ func listDevices(app core.App, accountID string) ([]Device, error) {
 	devices := make([]Device, 0, len(records))
 	for _, record := range records {
 		devices = append(devices, Device{
-			AccountID: accountID,
-			DeviceID:  record.Id,
-			Label:     record.GetString("label"),
-			Revoked:   record.GetBool("revoked"),
-			LastSeen:  record.GetString("last_seen"),
+			AccountID:  accountID,
+			DeviceID:   record.Id,
+			Label:      record.GetString("label"),
+			Revoked:    record.GetBool("revoked"),
+			LastSeen:   record.GetString("last_seen"),
+			EnrolledBy: record.GetString("enrolled_by"),
 		})
 	}
 	return devices, nil

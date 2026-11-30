@@ -3,6 +3,11 @@
 The version a release is tagged with is the one in `version.go`, and the
 release workflow refuses to publish without a section here that names it.
 
+## Unreleased
+
+- Each device records which device enrolled it (`enrolled_by` in `/devices`). Nothing acts on it yet.
+- `POST /accounts` makes a new account (a space) and its first device token. It needs no token while the server has no account, and any device's token afterwards, so strangers cannot fill the disk and an invited person can still make a space of their own. The account label stays empty, because the name is kept encrypted by the devices.
+
 ## 3.1.0
 
 - **No administrator-setup link in the log.** PocketBase printed a link with a token on every start while no superuser existed, and anyone who could read the log could use it to become one. It is no longer printed; `summareader-sync superuser create` makes the account, as RUNNING.md already says.

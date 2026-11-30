@@ -103,7 +103,7 @@ func enrollAndTell(app core.App, accountID, label, kind, actor string) (*Device,
 	var device *Device
 	err := app.RunInTransaction(func(tx core.App) error {
 		var err error
-		device, err = enrollDevice(tx, accountID, label)
+		device, err = enrollDevice(tx, accountID, label, actor)
 		if err != nil {
 			return err
 		}

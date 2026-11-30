@@ -409,6 +409,7 @@ func registerRoutes(e *core.ServeEvent) {
 	// Provisioning. Not part of the five-operation sync contract — these are
 	// about who may sync at all, not about moving data.
 	e.Router.POST("/enroll", handleEnroll)
+	e.Router.POST("/accounts", handleCreateAccount)
 	// What a typed recovery code must later prove. Set by a device that
 	// already has a token, at the moment it mints the code.
 	e.Router.POST("/recovery", handleSetJoinVerifier)
@@ -1128,6 +1129,43 @@ func handleEnroll(e *core.RequestEvent) error {
 	if err != nil {
 		return e.JSON(http.StatusInternalServerError, map[string]string{
 			"error": "could not enrol",
+		})
+	}
+	return e.JSON(http.StatusOK, device)
+}
+
+// handleCreateAccount makes a new account (a space) and its first device.
+//
+// The rule is "no account yet, or any device token of this server": it stops
+// strangers filling the disk with accounts, and still lets an invited person
+// make a space of their own. The account label stays empty, because the name
+// is kept encrypted by the devices and the server never learns it.
+func handleCreateAccount(e *core.RequestEvent) error {
+	callerAccount := ""
+	if e.Request.Header.Get("Authorization") != "" {
+		account, _, err := authenticate(e)
+		if err != nil {
+			return authFailed(e, err)
+		}
+		callerAccount = account
+		if !enrolLimit.allow(callerAccount) {
+			return e.JSON(http.StatusTooManyRequests, rateLimitError)
+		}
+	}
+
+	var body enrollRequest
+	_ = e.BindBody(&body)
+	if body.Label == "" {
+		body.Label = "A new device"
+	}
+
+	device, err := createAccountFor(e.App, callerAccount, body.Label)
+	if errors.Is(err, ErrNoAccount) {
+		return authFailed(e, err)
+	}
+	if err != nil {
+		return e.JSON(http.StatusInternalServerError, map[string]string{
+			"error": "could not create the account",
 		})
 	}
 	return e.JSON(http.StatusOK, device)

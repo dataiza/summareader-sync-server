@@ -6,6 +6,8 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -67,7 +69,7 @@ func TestEnrolledDeviceSharesTheAccountButNotTheToken(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	second, err := enrollDevice(app, first.AccountID, "Phone")
+	second, err := enrollDevice(app, first.AccountID, "Phone", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -97,7 +99,7 @@ func TestRevokingOneDeviceLeavesTheOther(t *testing.T) {
 	app, _ := newTestApp(t)
 
 	desktop, _ := createAccount(app, "My library", "Desktop")
-	phone, err := enrollDevice(app, desktop.AccountID, "Phone")
+	phone, err := enrollDevice(app, desktop.AccountID, "Phone", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -133,7 +135,7 @@ func TestListingDevicesNeverReturnsTokens(t *testing.T) {
 	app, _ := newTestApp(t)
 
 	first, _ := createAccount(app, "My library", "Desktop")
-	if _, err := enrollDevice(app, first.AccountID, "Phone"); err != nil {
+	if _, err := enrollDevice(app, first.AccountID, "Phone", ""); err != nil {
 		t.Fatal(err)
 	}
 
@@ -157,7 +159,7 @@ func TestDeviceCountIsRealForTheWipeConfirmation(t *testing.T) {
 
 	account, _ := createAccount(app, "My library", "Desktop")
 	for _, label := range []string{"Phone", "Laptop"} {
-		if _, err := enrollDevice(app, account.AccountID, label); err != nil {
+		if _, err := enrollDevice(app, account.AccountID, label, ""); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -199,7 +201,7 @@ func TestListingDevicesNeverCarriesTokens(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := enrollDevice(app, first.AccountID, "Phone"); err != nil {
+	if _, err := enrollDevice(app, first.AccountID, "Phone", ""); err != nil {
 		t.Fatal(err)
 	}
 
@@ -235,7 +237,7 @@ func TestRevokedDevicesSayThatTheyAre(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	phone, err := enrollDevice(app, first.AccountID, "Phone")
+	phone, err := enrollDevice(app, first.AccountID, "Phone", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -266,7 +268,7 @@ func TestADeviceCanRenameItself(t *testing.T) {
 	app, _ := newTestApp(t)
 
 	account, _ := createAccount(app, "My library", "Desktop")
-	device, err := enrollDevice(app, account.AccountID, "A new device")
+	device, err := enrollDevice(app, account.AccountID, "A new device", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -487,7 +489,7 @@ func TestDuplicateLabelsAreRefusedOnRename(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		second, err := enrollDevice(app, first.AccountID, "Somewhere else")
+		second, err := enrollDevice(app, first.AccountID, "Somewhere else", "")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -515,7 +517,7 @@ func TestTheSameNameOnAnotherAccountIsFine(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := enrollDevice(app, theirs.AccountID, "Phone"); err != nil {
+	if _, err := enrollDevice(app, theirs.AccountID, "Phone", ""); err != nil {
 		t.Fatalf("a name used on another account was refused: %v", err)
 	}
 	_ = mine
@@ -555,7 +557,7 @@ func TestAnUnlabelledDeviceGetsAFreeName(t *testing.T) {
 	if second != "A new device 2" {
 		t.Fatalf("second unnamed device is %q, want \"A new device 2\"", second)
 	}
-	if _, err := enrollDevice(app, first.AccountID, second); err != nil {
+	if _, err := enrollDevice(app, first.AccountID, second, ""); err != nil {
 		t.Fatal(err)
 	}
 
@@ -613,7 +615,7 @@ func TestTheTokenIsStoredHashed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	second, err := enrollDevice(app, first.AccountID, "Phone")
+	second, err := enrollDevice(app, first.AccountID, "Phone", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -700,5 +702,198 @@ func TestAnIssuedTokenNeverLooksHashed(t *testing.T) {
 		if !looksHashed(hashToken(token)) {
 			t.Fatal("a hash does not read as one")
 		}
+	}
+}
+
+func TestEnrolledByIsTheCallingDevice(t *testing.T) {
+	app, _ := newTestApp(t)
+	a, err := createAccount(app, "Lib", "Desktop")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := enrollAndTell(app, a.AccountID, "Phone", eventEnrolled, a.DeviceID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := enrolledByOf(t, app, a.AccountID, b.DeviceID); got != a.DeviceID {
+		t.Fatalf("EnrolledBy = %q, want %q", got, a.DeviceID)
+	}
+	if got := enrolledByOf(t, app, a.AccountID, a.DeviceID); got != "" {
+		t.Fatalf("first device EnrolledBy = %q, want empty", got)
+	}
+}
+
+func enrolledByOf(t *testing.T, app core.App, account, id string) string {
+	t.Helper()
+	list, err := listDevices(app, account)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, d := range list {
+		if d.DeviceID == id {
+			return d.EnrolledBy
+		}
+	}
+	t.Fatalf("device %s not listed", id)
+	return ""
+}
+
+func TestOperatorEnrolmentIsRecordedAsOperator(t *testing.T) {
+	app, _ := newTestApp(t)
+	a, _ := createAccount(app, "Lib", "Desktop")
+	d, err := enrollAndTell(app, a.AccountID, "Phone", eventEnrolled, "operator")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := enrolledByOf(t, app, a.AccountID, d.DeviceID); got != "operator" {
+		t.Fatalf("EnrolledBy = %q, want operator", got)
+	}
+}
+
+func TestJoinedDeviceHasNoInviter(t *testing.T) {
+	app, _ := newTestApp(t)
+	a, _ := createAccount(app, "Lib", "Desktop")
+	d, err := joinAccount(app, a.AccountID, "Laptop")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := enrolledByOf(t, app, a.AccountID, d.DeviceID); got != "" {
+		t.Fatalf("EnrolledBy = %q, want empty", got)
+	}
+}
+
+func TestDevicesUpgradeAddsEnrolledBy(t *testing.T) {
+	app, _ := newTestApp(t)
+	c, err := app.FindCollectionByNameOrId(collDevices)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.Fields.RemoveByName("enrolled_by")
+	if err := app.Save(c); err != nil {
+		t.Fatal(err)
+	}
+	if err := ensureSchema(app); err != nil {
+		t.Fatal(err)
+	}
+	c, _ = app.FindCollectionByNameOrId(collDevices)
+	if c.Fields.GetByName("enrolled_by") == nil {
+		t.Fatal("upgrade did not add enrolled_by")
+	}
+}
+
+func callCreateAccount(t *testing.T, app core.App, token string) *httptest.ResponseRecorder {
+	t.Helper()
+	request := httptest.NewRequest(http.MethodPost, "/accounts", strings.NewReader(`{"label":"Phone"}`))
+	if token != "" {
+		request.Header.Set("Authorization", "Bearer "+token)
+	}
+	recorder := httptest.NewRecorder()
+	event := &core.RequestEvent{}
+	event.App = app
+	event.Request = request
+	event.Response = recorder
+	if err := handleCreateAccount(event); err != nil {
+		t.Fatalf("no response written: %v", err)
+	}
+	return recorder
+}
+
+func accountCount(t *testing.T, app core.App) int {
+	t.Helper()
+	n, err := app.CountRecords(collAccounts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return int(n)
+}
+
+func TestCreateAccountOnAnEmptyServerNeedsNoToken(t *testing.T) {
+	app := emptyTestApp(t)
+	rec := callCreateAccount(t, app, "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status %d: %s", rec.Code, rec.Body)
+	}
+	var d Device
+	if err := json.Unmarshal(rec.Body.Bytes(), &d); err != nil {
+		t.Fatal(err)
+	}
+	account, _, err := accountForToken(app, d.Token)
+	if err != nil || account != d.AccountID {
+		t.Fatalf("token resolves to %q, %v; want %q", account, err, d.AccountID)
+	}
+	record, err := app.FindRecordById(collAccounts, account)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := record.GetString("label"); got != "" {
+		t.Fatalf("account label = %q, want empty", got)
+	}
+}
+
+func TestCreateAccountRefusesStrangersOnceAnAccountExists(t *testing.T) {
+	app, _ := newTestApp(t)
+	for _, token := range []string{"", "garbage"} {
+		if rec := callCreateAccount(t, app, token); rec.Code != http.StatusUnauthorized {
+			t.Fatalf("token %q: status %d, want 401", token, rec.Code)
+		}
+	}
+	if n := accountCount(t, app); n != 1 {
+		t.Fatalf("%d accounts, want 1", n)
+	}
+}
+
+func TestCreateAccountWithATokenMakesASecondAccount(t *testing.T) {
+	app, _ := newTestApp(t)
+	a, err := createAccount(app, "Lib", "Desktop")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := callCreateAccount(t, app, a.Token)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status %d: %s", rec.Code, rec.Body)
+	}
+	var d Device
+	if err := json.Unmarshal(rec.Body.Bytes(), &d); err != nil {
+		t.Fatal(err)
+	}
+	if d.AccountID == a.AccountID {
+		t.Fatal("new device landed in the caller's account")
+	}
+	if account, _, err := accountForToken(app, d.Token); err != nil || account != d.AccountID {
+		t.Fatalf("token resolves to %q, %v; want %q", account, err, d.AccountID)
+	}
+	list, err := listDevices(app, a.AccountID)
+	if err != nil || len(list) != 1 {
+		t.Fatalf("caller's devices = %d, %v; want 1", len(list), err)
+	}
+	if got := enrolledByOf(t, app, d.AccountID, d.DeviceID); got != "" {
+		t.Fatalf("enrolled_by = %q, want empty", got)
+	}
+}
+
+func TestCreateAccountRefusesARevokedToken(t *testing.T) {
+	app, _ := newTestApp(t)
+	a, err := createAccount(app, "Lib", "Desktop")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := revokeDevice(app, a.AccountID, a.DeviceID); err != nil {
+		t.Fatal(err)
+	}
+	if rec := callCreateAccount(t, app, a.Token); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("status %d, want 401", rec.Code)
+	}
+}
+
+func TestTwoStrangersOnAnEmptyServerMakeOneAccount(t *testing.T) {
+	app := emptyTestApp(t)
+	if rec := callCreateAccount(t, app, ""); rec.Code != http.StatusOK {
+		t.Fatalf("first: status %d", rec.Code)
+	}
+	if rec := callCreateAccount(t, app, ""); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("second: status %d, want 401", rec.Code)
+	}
+	if n := accountCount(t, app); n != 1 {
+		t.Fatalf("%d accounts, want 1", n)
 	}
 }

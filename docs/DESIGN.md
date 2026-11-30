@@ -68,6 +68,7 @@ path.
 
 ```
 POST /enroll     issue a token for another device on this account
+POST /accounts   make a new account and its first device token — no token while the server has none, otherwise any device's
 POST /recovery   record what a typed recovery code must later prove
 POST /join       trade proof of that code for a token — no token required
 GET  /devices    list them — never with their tokens

@@ -75,7 +75,7 @@ func TestTheOperatorIsRefusedADuplicateName(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	phone, err := enrollDevice(app, account.AccountID, "Phone")
+	phone, err := enrollDevice(app, account.AccountID, "Phone", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -96,7 +96,7 @@ func TestOperatorRevokeStopsTheDevice(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	phone, err := enrollDevice(app, account.AccountID, "Phone")
+	phone, err := enrollDevice(app, account.AccountID, "Phone", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -139,7 +139,7 @@ func TestStoppingIsReversible(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	phone, err := enrollDevice(app, account.AccountID, "Phone")
+	phone, err := enrollDevice(app, account.AccountID, "Phone", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -169,7 +169,7 @@ func TestRemovingIsNotStopping(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	phone, err := enrollDevice(app, account.AccountID, "Phone")
+	phone, err := enrollDevice(app, account.AccountID, "Phone", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -250,7 +250,7 @@ func TestTheOperatorCanIssueATokenIntoTheOneLibrary(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	issued, err := enrollDevice(app, account.AccountID, "Coming back")
+	issued, err := enrollDevice(app, account.AccountID, "Coming back", "")
 	if err != nil {
 		t.Fatal(err)
 	}

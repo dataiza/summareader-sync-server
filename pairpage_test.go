@@ -390,7 +390,7 @@ func TestOperatorDevicesListsEveryDevice(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	second, err := enrollDevice(app, first.AccountID, "Laptop")
+	second, err := enrollDevice(app, first.AccountID, "Laptop", "")
 	if err != nil {
 		t.Fatal(err)
 	}

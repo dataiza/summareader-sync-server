@@ -253,6 +253,11 @@ func clientField() *core.TextField {
 	return &core.TextField{Name: "client", Max: 200}
 }
 
+// Who enrolled the device: a device id, "operator", or empty.
+func enrolledByField() *core.TextField {
+	return &core.TextField{Name: "enrolled_by", Max: 100}
+}
+
 func ensureDevices(app core.App) error {
 	if existing, err := app.FindCollectionByNameOrId(collDevices); err == nil {
 		// Added to a collection that already exists, for the same reason
@@ -265,6 +270,12 @@ func ensureDevices(app core.App) error {
 		}
 		if existing.Fields.GetByName("client") == nil {
 			existing.Fields.Add(clientField())
+			if err := app.Save(existing); err != nil {
+				return err
+			}
+		}
+		if existing.Fields.GetByName("enrolled_by") == nil {
+			existing.Fields.Add(enrolledByField())
 			if err := app.Save(existing); err != nil {
 				return err
 			}
@@ -286,6 +297,7 @@ func ensureDevices(app core.App) error {
 
 	c.Fields.Add(lastSeenField())
 	c.Fields.Add(clientField())
+	c.Fields.Add(enrolledByField())
 
 	c.AddIndex("idx_devices_token", true, "token", "")
 	return app.Save(c)
