@@ -430,9 +430,9 @@ func TestPairingStateCarriesTheIdleLimit(t *testing.T) {
 	}
 }
 
-// The page's Delete data: the library's log and pictures go, the devices and
-// the library itself stay, and every device is told who emptied it.
-func TestOperatorWipeEmptiesTheLibraryAndKeepsTheDevices(t *testing.T) {
+// The page's Delete data: the library's log and pictures go, and so do the
+// devices and the account.
+func TestOperatorWipeEmptiesTheLibraryAndRemovesTheDevices(t *testing.T) {
 	app := emptyTestApp(t)
 	t.Setenv("SUMMAREADER_OPERATOR_TOKEN", "op")
 	first, err := createAccount(app, "My library", "Phone")
@@ -462,22 +462,11 @@ func TestOperatorWipeEmptiesTheLibraryAndKeepsTheDevices(t *testing.T) {
 	if n, _ := countForAccount(app, collEntries, first.AccountID); n != 0 {
 		t.Fatal("entries remain")
 	}
-	if _, err := app.FindRecordById(collDevices, first.DeviceID); err != nil {
-		t.Fatal("the device went with the data")
+	if _, err := app.FindRecordById(collDevices, first.DeviceID); err == nil {
+		t.Fatal("the device stayed")
 	}
-	if _, err := app.FindRecordById(collAccounts, first.AccountID); err != nil {
-		t.Fatal("the library itself went")
-	}
-	events := []*core.Record{}
-	if err := app.RecordQuery(collEvents).All(&events); err != nil {
-		t.Fatal(err)
-	}
-	told := false
-	for _, ev := range events {
-		told = told || (ev.GetString("kind") == eventWiped && ev.GetString("label") == operatorWipeName)
-	}
-	if !told {
-		t.Fatal("no wipe event for the devices to read")
+	if _, err := app.FindRecordById(collAccounts, first.AccountID); err == nil {
+		t.Fatal("the account stayed")
 	}
 }
 

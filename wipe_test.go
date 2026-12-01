@@ -168,7 +168,7 @@ func TestTheOperatorWipeRunsInTheBackground(t *testing.T) {
 	if !end.Done || end.Error != "" || end.EntriesRemoved != 5 || end.BlobsRemoved != 2 {
 		t.Fatalf("end: %+v", end)
 	}
-	if res := askAs(mux, first.Token, http.MethodPost, "/append", `{"payload":"x"}`); res.Code != http.StatusOK {
+	if res := askAs(mux, first.Token, http.MethodPost, "/append", `{"payload":"x"}`); res.Code != http.StatusUnauthorized {
 		t.Fatalf("an append after the wipe answered %d", res.Code)
 	}
 }
@@ -220,4 +220,116 @@ func TestAWipeGivesTheSpaceBack(t *testing.T) {
 	if after := size(); after > full/4 {
 		t.Fatalf("data.db is %d bytes after the wipe, %d before: the space was not given back", after, full)
 	}
+}
+
+// The page's wipe leaves the server as if new: no account, device, event or
+// picture file, so the first app with only an address provisions again.
+func TestOperatorWipeLeavesAServerThatProvisionsAgain(t *testing.T) {
+	app := emptyTestApp(t)
+	t.Setenv("SUMMAREADER_OPERATOR_TOKEN", "op")
+	first, err := createAccount(app, "My library", "Phone")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := appendEntry(app, first.AccountID, first.DeviceID, "x"); err != nil {
+		t.Fatal(err)
+	}
+	if err := putBlob(app, first.AccountID, "a", "x"); err != nil {
+		t.Fatal(err)
+	}
+	if res := callCreateAccount(t, app, ""); res.Code == http.StatusOK {
+		t.Fatal("a second account was created without a token")
+	}
+	if recorder, err := callPairing(t, app, handleOperatorWipe, http.MethodPost, "h", "op", `{"confirm":"delete"}`); err != nil || recorder.Code != http.StatusAccepted {
+		t.Fatalf("wipe: %v %d", err, recorder.Code)
+	}
+	if end := waitForOperatorWipe(t, app); end.Error != "" {
+		t.Fatalf("ended as %+v", end)
+	}
+	for _, coll := range []string{collAccounts, collDevices, collEvents, collEntries, collBlobs} {
+		if n, _ := app.CountRecords(coll); n != 0 {
+			t.Fatalf("%s still holds %d rows", coll, n)
+		}
+	}
+	if blobAccountDirExists(app, first.AccountID) {
+		t.Fatal("the picture directory remains")
+	}
+	if instanceId(app) == "" {
+		t.Fatal("the instance id went")
+	}
+	if res := callCreateAccount(t, app, ""); res.Code != http.StatusOK {
+		t.Fatalf("provisioning after the wipe answered %d: %s", res.Code, res.Body.String())
+	}
+}
+
+// A device paired before the wipe is a stranger afterwards.
+func TestADeviceTokenFromBeforeTheOperatorWipeIsRefused(t *testing.T) {
+	app := emptyTestApp(t)
+	t.Setenv("SUMMAREADER_OPERATOR_TOKEN", "op")
+	first, err := createAccount(app, "My library", "Phone")
+	if err != nil {
+		t.Fatal(err)
+	}
+	mux := builtinsMux(t, app)
+	if recorder, err := callPairing(t, app, handleOperatorWipe, http.MethodPost, "h", "op", `{"confirm":"delete"}`); err != nil || recorder.Code != http.StatusAccepted {
+		t.Fatalf("wipe: %v %d", err, recorder.Code)
+	}
+	waitForOperatorWipe(t, app)
+	if res := askAs(mux, first.Token, http.MethodPost, "/append", `{"payload":"x"}`); res.Code != http.StatusUnauthorized {
+		t.Fatalf("the old token answered %d", res.Code)
+	}
+}
+
+// An account made while the wipe runs is refused, and a second delete empties
+// every table whatever is left in it.
+func TestNoAccountIsMadeDuringTheOperatorWipe(t *testing.T) {
+	app := emptyTestApp(t)
+	t.Setenv("SUMMAREADER_OPERATOR_TOKEN", "op")
+	smallBatches(t, 2)
+	first, err := createAccount(app, "My library", "Phone")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 5; i++ {
+		if _, err := appendEntry(app, first.AccountID, first.DeviceID, "x"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	paused, release := pauseAfterFirstBatch(t)
+	if recorder, err := callPairing(t, app, handleOperatorWipe, http.MethodPost, "h", "op", `{"confirm":"delete"}`); err != nil || recorder.Code != http.StatusAccepted {
+		t.Fatalf("wipe: %v %d", err, recorder.Code)
+	}
+	<-paused
+	if res := callCreateAccount(t, app, first.Token); res.Code != http.StatusServiceUnavailable {
+		t.Fatalf("an account during the wipe answered %d", res.Code)
+	}
+	release()
+	waitForOperatorWipe(t, app)
+
+	// A leftover row, as a race would have left it.
+	ghost := core.NewRecord(mustCollection(t, app, collEntries))
+	ghost.Set("account", "ghost")
+	ghost.Set("seq", 1)
+	ghost.Set("payload", "x")
+	if err := app.Save(ghost); err != nil {
+		t.Fatal(err)
+	}
+	if recorder, err := callPairing(t, app, handleOperatorWipe, http.MethodPost, "h", "op", `{"confirm":"delete"}`); err != nil || recorder.Code != http.StatusAccepted {
+		t.Fatalf("second wipe: %v %d", err, recorder.Code)
+	}
+	waitForOperatorWipe(t, app)
+	for _, coll := range []string{collAccounts, collDevices, collEvents, collEntries, collBlobs} {
+		if n, _ := app.CountRecords(coll); n != 0 {
+			t.Fatalf("%s still holds %d rows", coll, n)
+		}
+	}
+}
+
+func mustCollection(t *testing.T, app core.App, name string) *core.Collection {
+	t.Helper()
+	c, err := app.FindCollectionByNameOrId(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c
 }

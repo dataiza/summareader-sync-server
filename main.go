@@ -1106,6 +1106,9 @@ type enrollRequest struct {
 }
 
 func handleEnroll(e *core.RequestEvent) error {
+	if operatorWipeNow().Running {
+		return wipeInProgress(e)
+	}
 	accountID, callerID, err := authenticate(e)
 	if err != nil {
 		return authFailed(e, err)
@@ -1148,6 +1151,9 @@ func handleEnroll(e *core.RequestEvent) error {
 // make a space of their own. The account label stays empty, because the name
 // is kept encrypted by the devices and the server never learns it.
 func handleCreateAccount(e *core.RequestEvent) error {
+	if operatorWipeNow().Running {
+		return wipeInProgress(e)
+	}
 	callerAccount := ""
 	if e.Request.Header.Get("Authorization") != "" {
 		account, _, err := authenticate(e)
@@ -1231,6 +1237,9 @@ type joinRequest struct {
 }
 
 func handleJoin(e *core.RequestEvent) error {
+	if operatorWipeNow().Running {
+		return wipeInProgress(e)
+	}
 	var body joinRequest
 	_ = e.BindBody(&body)
 	if body.Label == "" {
@@ -1372,6 +1381,9 @@ type operatorEnrollRequest struct {
 func handleOperatorEnroll(e *core.RequestEvent) error {
 	if ok, err := operatorOK(e); !ok {
 		return err
+	}
+	if operatorWipeNow().Running {
+		return wipeInProgress(e)
 	}
 
 	var body operatorEnrollRequest

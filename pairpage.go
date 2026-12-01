@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"os"
 	"strings"
 	"sync"
 
@@ -96,6 +97,9 @@ func handlePairingCode(e *core.RequestEvent) error {
 	}
 	if ok, err := operatorOK(e); !ok {
 		return err
+	}
+	if operatorWipeNow().Running {
+		return wipeInProgress(e)
 	}
 
 	var body struct {
@@ -257,13 +261,15 @@ func operatorWipeNow() wipeProgress {
 	return operatorWipe
 }
 
-// handleOperatorWipe empties every library on the server, from the page.
+// handleOperatorWipe empties the whole server, from the page.
 //
-// The same wipe a device asks for, so the devices read it the same way: they
-// stay paired, each is told the library was emptied and by whom, and each
-// one that still syncs uploads what it holds again, since its stored cursor is
-// now past the log's end. That makes this a way to start the server's copy
-// over, not a way to make the data go away while devices still have it.
+// Every library goes, and then every account with its devices, join codes,
+// history and receipt, so the server is as it was when new: the first app to
+// press Sync now with only the address provisions "My devices" again, and a
+// token from before is refused, which the apps read as unpaired. Each device
+// keeps its own library and is connected again afterwards. Only the server's
+// instance id stays, so that a device that pinned it still finds the same
+// server. This is not the wipe a device asks for, which keeps the account.
 //
 // "confirm": "delete" is required as well as the token, so that nothing but a
 // person who read the page's warning sends it.
@@ -340,9 +346,11 @@ func runOperatorWipe(app core.App, ids []string) {
 			failed = err
 			break
 		}
-		if err := recordEvent(app, id, eventWiped, "", operatorWipeName, "operator"); err != nil {
-			app.Logger().Error("could not record a wipe", "error", err)
-		}
+	}
+	if failed == nil {
+		// The accounts' own rows go with the accounts, so no wipe event is
+		// written: nobody is left to read it.
+		failed = removeAllAccounts(app)
 	}
 	if failed == nil {
 		operatorWipeMu.Lock()
@@ -363,8 +371,33 @@ func runOperatorWipe(app core.App, ids []string) {
 		operatorWipe.Error = "could not delete everything"
 		return
 	}
-	app.Logger().Warn("library emptied from the server page",
+	app.Logger().Warn("server emptied from the server page",
 		"entries", operatorWipe.EntriesRemoved, "blobs", operatorWipe.BlobsRemoved)
+}
+
+// removeAllAccounts deletes what the per-account wipe keeps: devices, events
+// and the accounts, and again every entry and picture row whatever account it
+// names, so that a run with no accounts left still repairs a leftover. Then the pictures' directory. The rows go in one
+// transaction, so a failure leaves the accounts as they were and the wipe can
+// be run again.
+func removeAllAccounts(app core.App) error {
+	err := app.RunInTransaction(func(tx core.App) error {
+		for _, table := range []string{collDevices, collEvents, collAccounts, collEntries, collBlobs} {
+			if _, err := tx.DB().Delete(table, dbx.NewExp("1=1")).Execute(); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		app.Logger().Error("could not remove the accounts", "error", err)
+		return err
+	}
+	if err := os.RemoveAll(blobsDir(app)); err != nil {
+		app.Logger().Error("could not remove the pictures", "error", err)
+		return err
+	}
+	return nil
 }
 
 // handleOperatorWipeProgress is what the page polls while a wipe runs, and
