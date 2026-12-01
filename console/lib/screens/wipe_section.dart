@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:summareader_ui/summareader_ui.dart';
 
 import 'api.dart';
+import 'focusable.dart';
 import 'format.dart';
 import 'pairing_dialogs.dart';
 
@@ -241,48 +242,13 @@ class _WordBodyState extends State<_WordBody> {
       const SizedBox(height: 16),
       Row(
         mainAxisAlignment: MainAxisAlignment.end,
-        children: [_FocusableButton(label: 'Delete', onActivate: _submit)],
+        children: [
+          FocusableActivate(
+            onActivate: _submit,
+            child: PillButton(label: 'Delete', onTap: _submit),
+          ),
+        ],
       ),
     ],
-  );
-}
-
-/// A `PillButton` that Tab can reach and Enter or Space press. The button
-/// itself is a bare gesture detector and takes no focus, so the ring is
-/// drawn here.
-class _FocusableButton extends StatefulWidget {
-  const _FocusableButton({required this.label, required this.onActivate});
-
-  final String label;
-  final VoidCallback onActivate;
-
-  @override
-  State<_FocusableButton> createState() => _FocusableButtonState();
-}
-
-class _FocusableButtonState extends State<_FocusableButton> {
-  bool _focused = false;
-
-  @override
-  Widget build(BuildContext context) => FocusableActionDetector(
-    onShowFocusHighlight: (on) => setState(() => _focused = on),
-    actions: {
-      ActivateIntent: CallbackAction<ActivateIntent>(
-        onInvoke: (_) {
-          widget.onActivate();
-          return null;
-        },
-      ),
-    },
-    child: DecoratedBox(
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(Ar.radiusLg),
-        border: Border.all(
-          color: _focused ? Ar.dim(0.8) : Colors.transparent,
-          width: 2,
-        ),
-      ),
-      child: PillButton(label: widget.label, onTap: widget.onActivate),
-    ),
   );
 }

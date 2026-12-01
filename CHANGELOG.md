@@ -5,6 +5,7 @@ release workflow refuses to publish without a section here that names it.
 
 ## Unreleased
 
+- The pairing QR code can be clicked, or reached with Tab and opened with Enter or Space, to show it large over the dialog, in the window and on the web page. A click anywhere or Escape closes it again.
 - In *Delete synced data*, Enter after typing the word deletes, and Tab moves from the field to the *Delete* button, which shows a focus ring and answers Enter and Space. The dialog no longer trips over its text field while closing.
 - The console window has *Copy web page address* and *Open web page* under *How it is reached*, beside the web page's password. A server bound to every interface gives the first LAN address, so the copied address works from another machine.
 - The console window has *Delete synced data* and the server's settings, as the web page does; the address stays with the window's own address control. The window's dashboard button is now *Open PocketBase dashboard*.
