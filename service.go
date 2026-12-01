@@ -110,10 +110,25 @@ func serviceCommand() *cobra.Command {
 		Use:   "install",
 		Short: "Install the service and start it; installing again updates it",
 		Args:  cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, _ []string) error {
+		RunE: func(cmd *cobra.Command, _ []string) (err error) {
 			if err := admin(); err != nil {
 				return err
 			}
+			// Said after an install that worked, on stderr: both kinds of
+			// service start on their own and contend for the port. Asked of
+			// the user running this, so under sudo on Linux it is root's user
+			// services and not the invoking user's; ponytail: good enough
+			// for a warning, SUDO_USER's home if that is ever missed.
+			defer func() {
+				if err != nil {
+					return
+				}
+				if other, err := serviceStatusOf(!system); err == nil {
+					if warning := otherServiceWarning(system, other); warning != "" {
+						fmt.Fprintln(cmd.ErrOrStderr(), warning)
+					}
+				}
+			}()
 			if system {
 				return installSystem(cmd, http, exe, copyFrom, passwordOut, config)
 			}
@@ -223,6 +238,20 @@ func serviceCommand() *cobra.Command {
 
 	service.AddCommand(install, uninstall, start, stop, status)
 	return service
+}
+
+// otherServiceWarning is what to say when the other kind of service than the
+// one just installed is installed too, or nothing.
+func otherServiceWarning(system bool, other serviceStatus) string {
+	if !other.Installed {
+		return ""
+	}
+	if system {
+		return "Warning: a user service is installed too, and starts at login on the same port. " +
+			"Remove it with `summareader-sync service uninstall --user`."
+	}
+	return "Warning: a system service is installed too, and starts at boot on the same port. " +
+		"Remove one of them; the system one with `sudo summareader-sync service uninstall --system`."
 }
 
 // installSystem is `install --system`: the library at the machine's place,
@@ -523,6 +552,12 @@ func serviceExe(given string) (string, error) {
 		if strings.Contains(filepath.ToSlash(p), "/.mount_") {
 			return "", fmt.Errorf("%s is inside an AppImage, which is gone when it closes; "+
 				"pass --exe with a copy of the server outside it", p)
+		}
+		// macOS runs an app opened where it was downloaded from a read-only
+		// copy at a random path, gone after a reboot.
+		if strings.Contains(filepath.ToSlash(p), "/AppTranslocation/") {
+			return "", fmt.Errorf("%s is a temporary copy macOS runs the app from; "+
+				"move the app to Applications first, then open it from there", p)
 		}
 	}
 	if _, err := os.Stat(exe); err != nil {

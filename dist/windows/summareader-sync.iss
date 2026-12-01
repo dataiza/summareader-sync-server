@@ -46,6 +46,11 @@ Name: "{autodesktop}\SummaReader Sync"; Filename: "{app}\summareader_sync_consol
 Name: "desktopicon"; Description: "Create a desktop icon"; Flags: unchecked
 
 [Run]
+; Upgrading over a running user service closes it to replace its file; this
+; starts it again. With no user service installed it fails, which Setup
+; ignores. As the user who ran Setup, whose service it is, even when Setup
+; was elevated for an all-users install.
+Filename: "{app}\summareader-sync.exe"; Parameters: "service start --user"; Flags: runhidden runasoriginaluser
 Filename: "{app}\summareader_sync_console.exe"; Description: "Start SummaReader Sync"; Flags: nowait postinstall skipifsilent
 
 ; The server's own service entries are removed with the program, so a Run key

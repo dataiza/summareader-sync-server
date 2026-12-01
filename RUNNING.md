@@ -239,7 +239,11 @@ Windows shows "Windows protected your PC": choose **More info**, then **Run
 anyway**; that is expected, and antivirus may ask too. The installer sets up no
 service; do that from the window (*Run from boot*). Uninstalling removes the
 program and runs `service uninstall --user` and `--system`, and keeps the
-library.
+library. The system one needs administrator rights, which an uninstaller
+installed for you alone does not have: remove a system service first, from the
+window or with `summareader-sync service uninstall --system` as administrator.
+An upgrade over a running user service starts it again once the files are in
+place.
 
 `run.sh gui` is a convenience rather than a subcommand — the console is a
 separate program, and the server binary has no `gui` in it any more. It runs
@@ -281,7 +285,7 @@ What it shows and what each control does:
 | **Data directory** | where the database is. Set with `--dir` at launch; not editable here |
 | **Start at login** | runs `summareader-sync service install --user` (below): a systemd user unit on Linux, a launchd agent on macOS, the Run key on Windows, so the server comes back after a reboot without the console. Unchecking runs `service uninstall --user`. A unit an older console wrote, with the tokens in it, is rewritten this way when the window opens, its address, data directory and tokens moved into the config file first. The container choice is Linux only, and the window still writes that unit itself |
 | **running** | what that unit runs: this binary, or `docker compose`. The container choice appears only when there is a `docker-compose.yml` next to the binary or beside the data directory |
-| **Start / Stop** | the server. With a unit installed this drives `systemctl --user`; without one it starts a child process |
+| **Start / Stop** | the server. With a user service installed this runs `summareader-sync service start\|stop --user`, on every system; without one it starts a child process |
 | **Run from boot (advanced)** | under *When it starts*: installs the [system service](#a-system-service-started-at-boot) with administrator rights, which the system asks for — pkexec on Linux, an administrator prompt on macOS and Windows. Asks for the address (`0.0.0.0:8099`) and whether to copy this library to it, and stops the window's own server first; a user service is removed once the system one runs. The password is shown once with *Copy*, and the window keeps the address, password and certificate fingerprint in `system-service.json`, readable by you alone, beside its config file. From then on the window manages that server like a remote one: its status, no *Start* or *Stop* (the system starts it at boot), and its own settings in place of *How it is reached*. A window that finds a system service without that file asks once for the address and password, and shows the certificate it is presented before keeping it. *Uninstall* asks for administrator rights too; the library is kept |
 | **Open dashboard** | PocketBase's admin interface, which is the real one — see [Administration](#administration) |
 | **Create first device** | with an empty server: makes the library and shows its token, as text and as a QR code, with a menu of which address to put in the code |
@@ -418,6 +422,8 @@ saves `http`, `public_url` and `pair_idle_minutes` to the config file and
 answers `{"saved":[…],"restart":true}`: the change takes effect when the
 server restarts. A key set by the environment or a flag, or not one of those
 three, is refused with 409 and nothing is written; an invalid value is 400.
+`"public_url":""` (or `null`) removes it from the file, which is how the page
+clears it.
 
 ```sh
 curl -k -X PUT https://127.0.0.1:8099/operator/config \

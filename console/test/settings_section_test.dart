@@ -38,6 +38,7 @@ Future<(List<(String, Object?)>, int)> _pump(
   int putStatus = 200,
   Object putBody = const {'saved': [], 'restart': true},
   VoidCallback? onUnauthorized,
+  List<Map<String, Object?>>? settings,
 }) async {
   tester.view.physicalSize = const Size(800, 2400);
   tester.view.devicePixelRatio = 1;
@@ -52,7 +53,7 @@ Future<(List<(String, Object?)>, int)> _pump(
     }
     gets++;
     return http.Response(
-      jsonEncode({'path': '/c.json', 'settings': _settings()}),
+      jsonEncode({'path': '/c.json', 'settings': settings ?? _settings()}),
       getStatus,
     );
   });
@@ -108,9 +109,48 @@ void main() {
     expect(puts.single.$1, '/operator/config');
     expect(puts.single.$2, {'pair_idle_minutes': 30});
     expect(
-      find.text('Saved. Takes effect when the server restarts.'),
+      find.textContaining('Saved. Takes effect when the server restarts'),
       findsOneWidget,
     );
+  });
+
+  // The reload after a save reads what the server runs with, which is still
+  // the old value: written back into the field, it looked as if the save had
+  // not taken.
+  testWidgets(
+    'a saved value stays in its field, and the running one is named',
+    (tester) async {
+      await _pump(tester);
+      await tester.enterText(find.byType(TextField).first, '0.0.0.0:9000');
+      await tester.tap(find.text('Save'));
+      await tester.pumpAndSettle();
+      expect(find.text('0.0.0.0:9000'), findsOneWidget);
+      expect(find.textContaining('127.0.0.1:8099'), findsOneWidget);
+    },
+  );
+
+  testWidgets('a public address is cleared by emptying its field', (
+    tester,
+  ) async {
+    final (puts, _) = await _pump(tester);
+    await tester.enterText(find.byType(TextField).at(1), '');
+    await tester.tap(find.text('Save'));
+    await tester.pumpAndSettle();
+    expect(puts.single.$2, {'public_url': ''});
+  });
+
+  testWidgets('a setting with no value shows an empty field', (tester) async {
+    final (puts, _) = await _pump(
+      tester,
+      settings: [
+        _row('http', '127.0.0.1:8099', editable: true),
+        _row('public_url', null, editable: true),
+      ],
+    );
+    expect(find.text('null'), findsNothing);
+    await tester.tap(find.text('Save'));
+    await tester.pumpAndSettle();
+    expect(puts, isEmpty);
   });
 
   testWidgets('a refusal shows the server\'s sentence', (tester) async {

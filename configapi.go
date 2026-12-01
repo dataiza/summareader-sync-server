@@ -161,7 +161,8 @@ func configRefusal(e *core.RequestEvent, status int, key, why string) error {
 	return e.JSON(status, map[string]string{"error": why, "key": key})
 }
 
-// validConfigValue returns the value to store, or why it is refused.
+// validConfigValue returns the value to store, or why it is refused. A nil
+// value to store removes the key.
 func validConfigValue(key string, v any) (any, string) {
 	switch key {
 	case "http":
@@ -173,6 +174,11 @@ func validConfigValue(key string, v any) (any, string) {
 		}
 		return s, ""
 	case "public_url":
+		// Empty or null clears it, the one way the page has to: the server
+		// then works out its own address again.
+		if v == nil || v == "" {
+			return nil, ""
+		}
 		s, _ := v.(string)
 		u, err := url.Parse(s)
 		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {

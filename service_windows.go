@@ -425,11 +425,17 @@ func stopUserService() error {
 		return err
 	}
 	for _, pid := range pids {
-		p, err := windows.OpenProcess(windows.PROCESS_TERMINATE, false, pid)
+		p, err := windows.OpenProcess(windows.PROCESS_TERMINATE|windows.SYNCHRONIZE, false, pid)
 		if err != nil {
 			return err
 		}
 		err = windows.TerminateProcess(p, 0)
+		if err == nil {
+			// TerminateProcess only asks. A reinstall starts the server
+			// straight after, and a dying one still holding the port, or
+			// still listed, makes that start fail or look done.
+			_, err = windows.WaitForSingleObject(p, 5000)
+		}
 		windows.CloseHandle(p)
 		if err != nil {
 			return err

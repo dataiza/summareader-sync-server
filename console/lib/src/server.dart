@@ -204,7 +204,9 @@ class SyncServer {
       }
     }
     if (!managed) return _childRunning;
-    return service?.running ?? await serviceActive();
+    // systemctl is Linux's; elsewhere an unanswered status is not running.
+    return service?.running ??
+        (Platform.isLinux ? await serviceActive() : false);
   }
 
   /// What the server's certificate hashes to, read afresh each time: the

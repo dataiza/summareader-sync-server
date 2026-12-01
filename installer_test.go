@@ -22,6 +22,8 @@ func TestWindowsInstallerScript(t *testing.T) {
 		"AppVersion={#AppVersion}",
 		`Parameters: "service uninstall --user"; Flags: runhidden; RunOnceId: "ServiceUninstallUser"`,
 		`Parameters: "service uninstall --system"; Flags: runhidden; RunOnceId: "ServiceUninstallSystem"`,
+		// An upgrade over a running user service brings it back.
+		`Parameters: "service start --user"; Flags: runhidden runasoriginaluser`,
 	} {
 		if !strings.Contains(iss, want) {
 			t.Errorf("summareader-sync.iss lacks %q", want)

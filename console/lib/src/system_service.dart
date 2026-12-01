@@ -117,14 +117,16 @@ List<String> elevatedArgv(
         'with administrator privileges',
   ],
   // -PassThru and the exit, because Start-Process itself ends well whatever
-  // the elevated command did.
+  // the elevated command did. No process at all is the prompt cancelled,
+  // which `exit $null` would report as success.
   'windows' => [
     'powershell',
     '-NoProfile',
     '-Command',
     "\$p = Start-Process -FilePath '${_powerShell(exe)}' "
         "-ArgumentList '${_powerShell(args.map(_windowsArg).join(' '))}' "
-        '-Verb RunAs -Wait -PassThru; exit \$p.ExitCode',
+        '-Verb RunAs -Wait -PassThru; if (-not \$p) { exit 1 }; '
+        'exit \$p.ExitCode',
   ],
   _ => throw UnsupportedError('No system service on $os.'),
 };

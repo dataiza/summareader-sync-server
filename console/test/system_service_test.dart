@@ -46,7 +46,8 @@ void main() {
         argv[3],
         r"$p = Start-Process -FilePath 'C:\Program Files\O''Neil\summareader-sync.exe' "
         r'''-ArgumentList 'service install --system "--copy-from=C:\My Data\\" "a\"b"' '''
-        r'-Verb RunAs -Wait -PassThru; exit $p.ExitCode',
+        r'-Verb RunAs -Wait -PassThru; if (-not $p) { exit 1 }; '
+        r'exit $p.ExitCode',
       );
     });
 

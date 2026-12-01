@@ -178,6 +178,35 @@ func TestServiceRefusesAppImageMount(t *testing.T) {
 	}
 }
 
+// A macOS app opened where it was downloaded runs from a randomised
+// read-only copy under AppTranslocation, which is gone after a reboot.
+func TestServiceRefusesAppTranslocation(t *testing.T) {
+	config := filepath.Join(t.TempDir(), "x.json")
+	_, err := runService(t, "service", "install", "--user", "--http=127.0.0.1:9",
+		"--exe", "/private/var/folders/x/AppTranslocation/ABC/d/SummaReader Sync.app/Contents/MacOS/summareader-sync",
+		"--config", config)
+	if err == nil || !strings.Contains(err.Error(), "Applications") {
+		t.Fatalf("err = %v", err)
+	}
+	if _, err := os.Stat(config); !os.IsNotExist(err) {
+		t.Errorf("the config file was written before the refusal: %v", err)
+	}
+}
+
+// A user service and a system one both start, at login and at boot, and
+// contend for the same port; installing one beside the other says so.
+func TestOtherServiceWarning(t *testing.T) {
+	if got := otherServiceWarning(true, serviceStatus{}); got != "" {
+		t.Errorf("nothing else installed, yet: %q", got)
+	}
+	if got := otherServiceWarning(true, serviceStatus{Installed: true}); !strings.Contains(got, "service uninstall --user") {
+		t.Errorf("system beside user: %q", got)
+	}
+	if got := otherServiceWarning(false, serviceStatus{Installed: true}); !strings.Contains(got, "service uninstall --system") {
+		t.Errorf("user beside system: %q", got)
+	}
+}
+
 func TestServiceNeedsUser(t *testing.T) {
 	if _, err := runService(t, "service", "status"); err == nil {
 		t.Fatal("status without --user ran")

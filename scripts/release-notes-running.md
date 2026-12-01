@@ -29,4 +29,7 @@ alone unless you choose all users, adds a Start menu entry (and a desktop icon
 if you ask), and carries its own server. The installer is not signed, so
 Windows shows "Windows protected your PC": choose **More info**, then **Run
 anyway**. That is expected, and your antivirus may ask as well. Uninstalling
-removes the program and any service it set up, and keeps your library.
+removes the program and any service it set up, and keeps your library. If you
+installed it for you alone and set up the system service (*Run from boot*),
+remove that from the window first: the uninstaller has no administrator rights
+to remove it.

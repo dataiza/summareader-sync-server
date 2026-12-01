@@ -60,7 +60,9 @@ class _SettingsSectionState extends State<SettingsSection> {
     super.dispose();
   }
 
-  Future<void> _load() async {
+  /// [keep] are fields just saved, left as typed: the server answers with
+  /// what it runs, which is the old value until it restarts.
+  Future<void> _load({Set<String> keep = const {}}) async {
     final config = await widget.api.config(
       onUnauthorized: widget.onUnauthorized,
     );
@@ -69,17 +71,19 @@ class _SettingsSectionState extends State<SettingsSection> {
       _config = config;
       _failed = config == null;
       for (final row in config?.settings ?? const <SettingRow>[]) {
-        if (!row.editable) continue;
-        (_fields[row.key] ??= TextEditingController()).text = '${row.value}';
+        if (!row.editable || keep.contains(row.key)) continue;
+        (_fields[row.key] ??= TextEditingController()).text = _text(row);
       }
     });
   }
+
+  static String _text(SettingRow row) => '${row.value ?? ''}';
 
   Future<void> _save() async {
     final changed = <String, Object?>{};
     for (final row in _config!.settings) {
       final text = _fields[row.key]?.text.trim();
-      if (!row.editable || text == null || text == '${row.value}') continue;
+      if (!row.editable || text == null || text == _text(row)) continue;
       // A number the server wants as a number; anything else goes as typed and
       // is refused with a sentence.
       changed[row.key] = row.value is num ? (int.tryParse(text) ?? text) : text;
@@ -93,11 +97,21 @@ class _SettingsSectionState extends State<SettingsSection> {
     setState(() {
       _error = error?.$1;
       _errorKey = error?.$2;
-      _said = error == null
-          ? 'Saved. Takes effect when the server restarts.'
-          : null;
+      _said = null;
     });
-    if (error == null) await _load();
+    if (error != null) return;
+    await _load(keep: changed.keys.toSet());
+    if (!mounted) return;
+    final running = [
+      for (final row in _config?.settings ?? const <SettingRow>[])
+        if (changed.containsKey(row.key))
+          '${_labels[row.key] ?? row.key} ${_text(row).isEmpty ? 'unset' : _text(row)}',
+    ];
+    setState(
+      () => _said =
+          'Saved. Takes effect when the server restarts; until then it runs '
+          'with ${running.join(', ')}.',
+    );
   }
 
   Widget _row(SettingRow row) {

@@ -113,6 +113,26 @@ func TestConfigPutSavesSafe(t *testing.T) {
 	}
 }
 
+// The page has no other way to clear a public address: an empty one, or
+// null, removes the key, and the server falls back to its own.
+func TestConfigPutClearsPublicURL(t *testing.T) {
+	for _, body := range []string{`{"public_url":""}`, `{"public_url":null}`} {
+		path := configFixture(t, `{"name":"Box","public_url":"https://x"}`)
+		recorder, err := callConfig(t, handleConfigPut, http.MethodPut, "op", body)
+		if err != nil || recorder.Code != http.StatusOK {
+			t.Fatalf("%s: %v %d %s", body, err, recorder.Code, recorder.Body)
+		}
+		raw, _ := os.ReadFile(path)
+		var file map[string]any
+		if err := json.Unmarshal(raw, &file); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := file["public_url"]; ok || file["name"] != "Box" {
+			t.Fatalf("%s: file: %s", body, raw)
+		}
+	}
+}
+
 func TestConfigPutRefusesEnv(t *testing.T) {
 	path := configFixture(t, `{"name":"Box"}`)
 	t.Setenv("SUMMAREADER_PUBLIC_URL", "https://helm")
