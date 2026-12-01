@@ -451,6 +451,28 @@ device would have to be paired again.
 
 ## Leaving it running
 
+One command, from the binary itself, on Linux, macOS and Windows:
+
+```sh
+summareader-sync service install --user --http=0.0.0.0:8099   # installs and starts it
+summareader-sync service status --user                       # installed? running? what it runs
+summareader-sync service stop --user                         # and start
+summareader-sync service uninstall --user                    # the library and config file are kept
+```
+
+It runs `serve --config=<file>`, the config file beside the default data
+directory unless `--config` names another; `--http` is written into that file,
+which otherwise keeps its own address or gets `127.0.0.1:8099`. On Linux that
+is a systemd user unit, on macOS a launchd agent in `~/Library/LaunchAgents`,
+on Windows a task started at logon, without a console window (`SummaReader
+Sync` in the Task Scheduler). Installing again updates it and restarts it. A
+binary inside a running AppImage is refused, because its mount is gone when it
+closes: pass `--exe` with a copy of the server outside it. On a NAS or any
+other box nobody logs in to, a Linux user service also needs
+`sudo loginctl enable-linger "$USER"`, below.
+
+From a copy of the repository the script does the same, and builds it first:
+
 ```sh
 ./scripts/install.sh              # builds it, installs a systemd user service
 ./scripts/install.sh --uninstall  # reversed; the database is kept
@@ -471,8 +493,9 @@ sudo loginctl enable-linger "$USER"    # or it stops when you log out
 
 `scripts/summareader-sync.service` is the template the installer script fills
 in — edit that rather than the installed copy, which is overwritten on the next
-install. The console writes its unit directly and does not read that template;
-turning the switch off removes what it wrote.
+install. `service install` and the console write their unit directly and do
+not read that template; `service uninstall` and turning the switch off remove
+what they wrote.
 
 The Docker path installed by `install.sh --docker` has no unit at all:
 `restart: unless-stopped` and an enabled `docker.service` already bring the

@@ -60,6 +60,12 @@ var settings Config
 var waiting = newHints()
 
 func main() {
+	// Before the config file is read and before PocketBase exists, which
+	// opens the database for every command it knows: see service.go.
+	if len(os.Args) > 1 && os.Args[1] == "service" {
+		os.Exit(runServiceCommand(os.Args[1:]))
+	}
+
 	var err error
 	settings, err = resolveConfig(os.Args, os.Getenv)
 	if err != nil {
@@ -1100,6 +1106,8 @@ func registerCommands(app *pocketbase.PocketBase) {
 
 	app.RootCmd.AddCommand(pair)
 	app.RootCmd.AddCommand(versionCommand())
+	// For --help to list. main runs `service` itself, without PocketBase.
+	app.RootCmd.AddCommand(serviceCommand())
 
 	registerDeviceCommands(app)
 }
