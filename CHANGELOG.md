@@ -3,7 +3,7 @@
 The version a release is tagged with is the one in `version.go`, and the
 release workflow refuses to publish without a section here that names it.
 
-## Unreleased
+## 3.4.0
 
 - Updating the desktop window works again. GitHub now serves release downloads from `release-assets.githubusercontent.com`, which the update refused as "not GitHub over https"; any `githubusercontent.com` host is now accepted, and the download must still match the signed checksum list.
 - The Windows download is an installer, `summareader-sync-console-windows-x64-setup.exe` (Inno Setup), in place of the zip: a Start menu entry, an optional desktop icon, per user or for all users, and an uninstaller that removes the server's user and system service entries and keeps the library (the system one only when it has administrator rights). An upgrade over a running user service starts it again. It is not signed, so Windows shows "Windows protected your PC" (*More info*, *Run anyway*), which is expected.

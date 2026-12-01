@@ -7,4 +7,4 @@
 ///
 /// Kept in step with pubspec.yaml, and through that with the server it supervises:
 /// one release, one number, however many programs it is spread across.
-const consoleVersion = '3.3.0';
+const consoleVersion = '3.4.0';
