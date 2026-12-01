@@ -10,6 +10,7 @@ import 'console_view.dart';
 import 'device_dialogs.dart';
 import 'pairing_dialogs.dart';
 import 'session.dart';
+import 'settings_section.dart';
 import 'wipe_section.dart';
 
 /// The console as the server's own web page draws it: the operator password
@@ -341,7 +342,15 @@ class _WebConsoleState extends State<WebConsole> with WidgetsBindingObserver {
           done: _refresh,
         ),
         onLogout: _logout,
-        footer: WipeSection(api: api, done: _refresh),
+        // The page has no separate settings view, so the section sits with
+        // the other things that are not the device list.
+        footer: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            SettingsSection(api: api, onUnauthorized: _logout),
+            WipeSection(api: api, done: _refresh),
+          ],
+        ),
       ),
     ),
   );

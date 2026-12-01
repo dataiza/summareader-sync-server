@@ -55,6 +55,47 @@ class FirstDevice {
   final String token;
 }
 
+/// One line of `GET /operator/config`. A token's [value] is always null and
+/// [set] says whether there is one.
+class SettingRow {
+  const SettingRow({
+    required this.key,
+    this.value,
+    this.source = 'default',
+    this.editable = false,
+    this.set,
+  });
+
+  factory SettingRow.fromJson(Map<String, dynamic> json) => SettingRow(
+    key: json['key'] as String? ?? '',
+    value: json['value'],
+    source: json['source'] as String? ?? 'default',
+    editable: json['editable'] as bool? ?? false,
+    set: json['set'] as bool?,
+  );
+
+  final String key;
+  final Object? value;
+  final String source;
+  final bool editable;
+  final bool? set;
+}
+
+class ServerConfig {
+  const ServerConfig({required this.path, required this.settings});
+
+  factory ServerConfig.fromJson(Map<String, dynamic> json) => ServerConfig(
+    path: json['path'] as String? ?? '',
+    settings: [
+      for (final row in json['settings'] as List? ?? const [])
+        if (row is Map<String, dynamic>) SettingRow.fromJson(row),
+    ],
+  );
+
+  final String path;
+  final List<SettingRow> settings;
+}
+
 /// Every request the console and the web page make of the server, over one
 /// [http.Client]. The desktop hands it an IOClient wrapped around a client
 /// pinned to the server's certificate; a browser hands it its own. Nothing here
@@ -78,7 +119,7 @@ class ServerApi {
   Future<(int, Map<String, dynamic>?)> send(
     String method,
     String path, [
-    Map<String, String>? body,
+    Map<String, Object?>? body,
   ]) async {
     final (status, text) = await _exchange(method, path, body);
     if (status == 401) onUnauthorized?.call();
@@ -125,6 +166,30 @@ class ServerApi {
     return status == 200 && body != null ? FirstDevice.fromJson(body) : null;
   }
 
+  /// The server's settings and which layer decided each, or null when it
+  /// cannot be read. [onUnauthorized] is for a caller that is not the one the
+  /// api was built for: it hears of a 401 as well.
+  Future<ServerConfig?> config({VoidCallback? onUnauthorized}) async {
+    final (status, body) = await send('GET', '/operator/config');
+    if (status == 401) onUnauthorized?.call();
+    return status == 200 && body != null ? ServerConfig.fromJson(body) : null;
+  }
+
+  /// Saves settings to the config file. Null when the server took them,
+  /// otherwise the sentence it gave, or one of ours.
+  Future<String?> saveConfig(
+    Map<String, Object?> values, {
+    VoidCallback? onUnauthorized,
+  }) async {
+    final (status, json) = await send('PUT', '/operator/config', values);
+    if (status == 401) onUnauthorized?.call();
+    if (status == 200) return null;
+    if (status == 0) return 'could not reach the server';
+    final message = json?['error'];
+    if (message is String && message.isNotEmpty) return message;
+    return 'the server refused that ($status)';
+  }
+
   Future<String?> _operate(String path, Map<String, String> body) async {
     final (status, json) = await send('POST', path, body);
     if (status == 200) return null;
@@ -137,9 +202,9 @@ class ServerApi {
   Future<(int, String)> _exchange(
     String method,
     String path,
-    Map<String, String>? body,
+    Map<String, Object?>? body,
   ) async {
-    final post = method == 'POST';
+    final post = method != 'GET';
     try {
       final url = _base.replace(path: path);
       final headers = {
@@ -148,7 +213,13 @@ class ServerApi {
       };
       final response =
           await (post
-                  ? _client.post(url, headers: headers, body: jsonEncode(body))
+                  ? _client
+                        .send(
+                          http.Request(method, url)
+                            ..headers.addAll(headers)
+                            ..body = jsonEncode(body),
+                        )
+                        .then(http.Response.fromStream)
                   : _client.get(url, headers: headers))
               .timeout(Duration(seconds: post ? 5 : 4));
       return (response.statusCode, utf8.decode(response.bodyBytes));

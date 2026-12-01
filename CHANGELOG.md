@@ -6,6 +6,7 @@ release workflow refuses to publish without a section here that names it.
 ## Unreleased
 
 - `GET /operator/config` lists every setting with its value, the layer that decided it (`default`, `file`, `env` or `flag`) and whether the page may change it; tokens are reported only as set or not. `PUT /operator/config` saves `http`, `public_url` and `pair_idle_minutes` to the config file when neither the environment nor a flag sets them, and answers that a restart is needed. Both are on the operator token.
+- The server page shows the server's settings and saves the three it may change (address and port, public address, log-out time), saying that they take effect when the server restarts. Anything the environment or a command-line flag sets is shown as read-only with its owner named, and tokens only as set or not set.
 
 ## 3.3.0
 
