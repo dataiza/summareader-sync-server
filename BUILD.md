@@ -49,7 +49,8 @@ which is a third of the size and nothing else.
 The operator's web page is built by `scripts/build-web.sh` into `webui/`, and
 the server embeds it. Every script, the Dockerfile, CI and the release run it
 first. Without it `go build` and `go test` still work, and the server shows a
-placeholder at `/`.
+placeholder at `/`. `scripts/package-release.sh` needs Flutter for every
+package, because it builds the page on every run.
 
 No build tags, and no dependency for reading its own configuration: the JSON
 file described in [RUNNING.md](RUNNING.md#configuration) is `encoding/json` and

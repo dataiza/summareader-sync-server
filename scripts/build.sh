@@ -36,6 +36,8 @@ if [ "$what" = all ] || [ "$what" = --headless ]; then
   if command -v flutter >/dev/null; then
     scripts/build-web.sh
   else
+    # Emptied, so a page built earlier is not embedded under this message.
+    find webui -mindepth 1 -maxdepth 1 ! -name placeholder.html ! -name .gitignore -exec rm -rf {} +
     echo "No Flutter toolchain: the binaries carry the placeholder page at /."
   fi
 
