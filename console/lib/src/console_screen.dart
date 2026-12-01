@@ -30,9 +30,6 @@ import 'tray.dart';
 /// Where the pairing button goes.
 enum PairRoute { server, firstDeviceLocally, explainAdd }
 
-/// How many libraries the window believes there are. What the server reports
-/// wins, even at zero. Over plain HTTP it reports nothing, and then a paired
-/// device is proof enough of a library; without that, the last answer stands.
 /// Where the window's own server answers operator routes, or null while it
 /// cannot: stopped, or without a certificate, over plain http, where those
 /// routes are not served. `0.0.0.0` is where it binds, not where it is asked.
@@ -56,6 +53,9 @@ Widget? wipeFooter({
   null => null,
 };
 
+/// How many libraries the window believes there are. What the server reports
+/// wins, even at zero. Over plain HTTP it reports nothing, and then a paired
+/// device is proof enough of a library; without that, the last answer stands.
 int knownLibraries({int? reported, required int devices, required int last}) =>
     reported ?? (devices > 0 && last < 1 ? 1 : last);
 
@@ -190,7 +190,7 @@ class _ConsoleScreenState extends State<ConsoleScreen>
   /// it runs changes, because the sections keep the api they were built with.
   ServerApi? _ownApi;
   IOClient? _ownClient;
-  (Uri, String)? _ownKey;
+  (Uri, String, String?)? _ownKey;
 
   /// Polls in a row on which the system service ran and its link did not
   /// answer, and whether the window has already offered to connect again.
@@ -590,7 +590,9 @@ class _ConsoleScreenState extends State<ConsoleScreen>
             fingerprint: _server.fingerprint,
             addr: _server.addr,
           );
-    final key = uri == null ? null : (uri, _server.tokens.operator);
+    final key = uri == null
+        ? null
+        : (uri, _server.tokens.operator, _server.fingerprint);
     if (key == _ownKey) return;
     _ownClient?.close();
     _ownKey = key;

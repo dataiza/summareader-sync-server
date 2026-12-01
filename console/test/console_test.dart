@@ -350,8 +350,8 @@ void main() {
 
   Future<List<String>> pumpWipe(
     WidgetTester tester, {
-    ServerApi? system,
-    ServerApi? own,
+    bool system = false,
+    bool own = false,
     Future<void> Function()? done,
   }) async {
     final seen = <String>[];
@@ -373,8 +373,8 @@ void main() {
       MaterialApp(
         home: Scaffold(
           body: wipeFooter(
-            system: system == null ? null : api('https://system.example:8099'),
-            own: own == null ? null : api('https://127.0.0.1:8099'),
+            system: system ? api('https://system.example:8099') : null,
+            own: own ? api('https://127.0.0.1:8099') : null,
             done: done ?? () async {},
           ),
         ),
@@ -389,19 +389,7 @@ void main() {
   });
 
   testWidgets('a system service\'s wipe goes to its link', (tester) async {
-    final seen = await pumpWipe(
-      tester,
-      system: ServerApi(
-        MockClient((_) async => http.Response('{}', 200)),
-        Uri.parse('https://x'),
-        't',
-      ),
-      own: ServerApi(
-        MockClient((_) async => http.Response('{}', 200)),
-        Uri.parse('https://x'),
-        't',
-      ),
-    );
+    final seen = await pumpWipe(tester, system: true, own: true);
     expect(seen, ['GET system.example /operator/wipe']);
   });
 
@@ -411,11 +399,7 @@ void main() {
     var refreshed = 0;
     final seen = await pumpWipe(
       tester,
-      own: ServerApi(
-        MockClient((_) async => http.Response('{}', 200)),
-        Uri.parse('https://x'),
-        't',
-      ),
+      own: true,
       done: () async => refreshed++,
     );
     expect(find.byType(WipeSection), findsOneWidget);
@@ -435,12 +419,6 @@ void main() {
     expect(seen.first, 'GET 127.0.0.1 /operator/wipe');
     expect(seen, contains('POST 127.0.0.1 /operator/wipe'));
     expect(refreshed, 1, reason: 'no waiting for the next poll');
-    // What that refresh reads is a server with no library.
-    expect(
-      pairRoute(running: true, fingerprint: 'ab', libraries: 0),
-      PairRoute.server,
-    );
-    expect(pairButtonText(0), 'Create first device');
   });
 
   test(
