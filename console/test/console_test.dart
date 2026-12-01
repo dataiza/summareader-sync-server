@@ -497,8 +497,33 @@ void main() {
   });
 
   group('the delete dialog from the keyboard', () {
-    Future<List<String>> open(WidgetTester tester, String word) async {
+    // [pushed] puts the section on a route above another, as the web page
+    // does, so a pop too many shows as the section going away.
+    Future<List<String>> open(
+      WidgetTester tester,
+      String word, {
+      bool pushed = false,
+    }) async {
       final seen = await pumpWipe(tester, own: true);
+      if (pushed) {
+        final section = tester.widget<WipeSection>(find.byType(WipeSection));
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Builder(
+              builder: (context) => TextButton(
+                onPressed: () => Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => Scaffold(body: section),
+                  ),
+                ),
+                child: const Text('go'),
+              ),
+            ),
+          ),
+        );
+        await tester.tap(find.text('go'));
+        await tester.pumpAndSettle();
+      }
       await tester.tap(find.text('Delete synced data…'));
       await tester.pumpAndSettle();
       await tester.enterText(
@@ -530,6 +555,32 @@ void main() {
       await tester.sendKeyEvent(LogicalKeyboardKey.enter);
       await tester.pumpAndSettle();
       expect(seen, contains('POST 127.0.0.1 /operator/wipe'));
+    });
+
+    testWidgets('Escape closes without a wipe or a message', (tester) async {
+      final seen = await open(tester, 'delete');
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(find.byType(Dialog), findsNothing);
+      expect(seen, isNot(contains('POST 127.0.0.1 /operator/wipe')));
+      expect(find.textContaining('Not deleted'), findsNothing);
+      expect(find.textContaining('Deleting'), findsNothing);
+    });
+
+    testWidgets('Enter twice sends one wipe and keeps the screen', (
+      tester,
+    ) async {
+      final seen = await open(tester, 'delete', pushed: true);
+      // Straight at the handler: a key repeat can land before the field
+      // has lost its connection, and the test input drops it once it has.
+      final submit = tester
+          .widget<TextField>(find.byType(TextField))
+          .onSubmitted!;
+      submit('delete');
+      submit('delete');
+      await tester.pumpAndSettle();
+      expect(seen.where((e) => e.startsWith('POST')), hasLength(1));
+      expect(find.byType(WipeSection), findsOneWidget);
     });
 
     testWidgets('Enter with another word does not wipe', (tester) async {

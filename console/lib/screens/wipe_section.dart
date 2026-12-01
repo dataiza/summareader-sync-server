@@ -212,6 +212,9 @@ class _WordBodyState extends State<_WordBody> {
   /// Enter in the field and the button answer alike; whether the word is the
   /// right one is for the caller to say.
   void _submit() {
+    // Only while still on top: the field stays mounted through the exit
+    // animation, and a second Enter would pop the page under the dialog.
+    if (!(ModalRoute.of(context)?.isCurrent ?? false)) return;
     widget.onAnswer(_controller.text);
     Navigator.of(context).pop();
   }
