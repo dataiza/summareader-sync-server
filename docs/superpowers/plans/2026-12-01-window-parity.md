@@ -122,3 +122,69 @@ Added by the owner mid-plan (2026-12-01): a button to copy the web page's addres
 - [ ] **Step 3: Implement.** Labels exactly `Copy web page address` and `Open web page`. Open uses `launchUrl` like *Open PocketBase dashboard*. Both null while the server is not running or `webPageUrl` is null.
 - [ ] **Step 4:** `flutter test`, `flutter analyze lib test`; regenerate the golden if the default screenshot shows that page.
 - [ ] **Step 5:** CHANGELOG line, RUNNING.md row; commit.
+
+### Task 4: Only devices that have connected count as paired
+
+Added by the owner mid-plan (2026-12-01): "first device should not appear in list unless really paired, just clicking done button does not mean it is paired." A code shown and closed issues a token; the device is paired only once it has used it.
+
+**Decided:** a device is paired when the server has heard from it, i.e. `PairedDevice.lastSeen` is not empty (the server sets `last_seen` on the first authenticated request, `seen.go:63`). A revoked device that was once seen stays listed, as today.
+
+**Files:**
+- Modify: `console/lib/screens/console_view.dart` (list and count draw only paired devices; a line for unused codes)
+- Modify: `console/lib/src/console_screen.dart`, `console/lib/screens/web_console.dart` (device count from paired devices; the cancel callback)
+- Modify: `RUNNING.md` (the device-list row, which says a device that has sent nothing is listed on purpose — rewrite it), `CHANGELOG.md`
+- Test: `console/test/console_test.dart`, `console/test/web_console_test.dart`
+
+**Interfaces:**
+- Produces: `bool get paired` on `PairedDevice` (`lastSeen.isNotEmpty`) in `console/lib/screens/api.dart`.
+- Produces: `ConsoleView.onCancelUnused` (`VoidCallback?`) — removes every unseen, unrevoked device through the existing remove route (`Server.remove` in the window, `api.remove` on the page), then refreshes.
+
+- [ ] **Step 1: Failing tests.**
+  - `a code nobody has used is not a paired device` — `ConsoleState(paired: [PairedDevice(id: 'a', label: 'A new device'), PairedDevice(id: 'b', label: 'Phone', lastSeen: '2026-12-01T10:00:00Z')])`: `find.text('Phone')` findsOneWidget, `find.text('A new device')` findsNothing; the devices count shows 1.
+  - `unused codes are said and can be cancelled` — same state: `find.text('1 code shown but not used yet')` findsOneWidget (plural `2 codes shown but not used yet`), and a `Cancel unused codes` button calls `onCancelUnused`.
+  - With no unseen devices neither the line nor the button is drawn; with only unseen devices the list shows `No devices paired yet.`
+  - The page (`web_console_test.dart`): pressing `Cancel unused codes` sends `POST /operator/remove` once per unseen device and never for a seen one.
+- [ ] **Step 2:** Run — fail.
+- [ ] **Step 3: Implement.** The devices count in both screens is the number of paired devices from the live list (not the metric, which counts every row). The line and button sit under the device list.
+- [ ] **Step 4:** `flutter test`, `flutter analyze lib test`; regenerate the golden if the screenshot shows the list.
+- [ ] **Step 5:** CHANGELOG line, RUNNING.md row; commit.
+
+### Task 5: The delete dialog works from the keyboard
+
+Added by the owner mid-plan (2026-12-01): in *Delete synced data*, Tab should move from the text field to the button, and Enter after typing `delete` should submit. Same dialog on the page and in the window (`WipeSection` is shared).
+
+**Decided:** `PillButton` (vendored `console/packages/summareader_ui`, never edited here — `vendored_ui_test.dart` pins it to the app's copy) is a `GestureDetector` and takes no focus. So the dialog's *Delete* button is wrapped in `wipe_section.dart` with a focusable wrapper (`FocusableActionDetector`, or `Focus` + key handler) that activates on Enter and Space and draws a visible focus ring (an outline in `Ar` colours) while focused. Enter in the field (`ArField.onSubmitted`) does what pressing *Delete* does: same check — a word other than `delete` (trimmed, case-insensitive, as `_wipe` already checks) is answered as today, not silently ignored.
+
+**Files:**
+- Modify: `console/lib/screens/wipe_section.dart` (`_askForTheWord`)
+- Modify: `CHANGELOG.md`
+- Test: the existing wipe-section tests (find them: `grep -rn "Delete synced data" console/test`)
+
+- [ ] **Step 1: Failing tests.**
+  - `Enter after delete submits` — open the dialog, `enterText(find.byType(TextField), 'delete')`, `testTextInput.receiveAction(TextInputAction.done)`, pump: `POST /operator/wipe` was sent with `{"confirm":"delete"}`.
+  - `Tab reaches the Delete button and Enter presses it` — type `delete`, `sendKeyEvent(LogicalKeyboardKey.tab)`, then `sendKeyEvent(LogicalKeyboardKey.enter)`: the wipe was sent. And the button's wrapper has focus after the Tab (`Focus.of`/`FocusManager.instance.primaryFocus` belongs to it).
+  - `Enter with another word does not wipe` — type `nope`, submit: no `POST /operator/wipe`; the dialog's existing refusal shows.
+- [ ] **Step 2:** Run — fail.
+- [ ] **Step 3: Implement** as decided.
+- [ ] **Step 4:** `flutter test`, `flutter analyze lib test`.
+- [ ] **Step 5:** CHANGELOG line; commit.
+
+### Task 6: Click the QR code to enlarge it
+
+Added by the owner mid-plan (2026-12-01): the QR code is clickable and enlarges to at least half the screen, on the web page and in the window. One place draws it for both: `QrImageView` in `console/lib/screens/pairing_dialogs.dart:251`.
+
+**Decided:** clicking (or Enter/Space when focused) opens an overlay dialog showing the same payload at `0.8 * MediaQuery.sizeOf(context).shortestSide` (so ≥ 50% of the screen's shorter side, and it fits), on the same `Ar.neutral100` ground with the same eye/module styles, a mouse cursor of `SystemMouseCursors.zoomIn` over the small code, and a caption `Click anywhere to close`. Click anywhere or Escape closes it. The small code keeps its 180 size. Extract the QR drawing into one private widget used at both sizes so the styles cannot drift. Tooltip/semantics label on the small code: `Enlarge the code`.
+
+**Files:**
+- Modify: `console/lib/screens/pairing_dialogs.dart`
+- Modify: `CHANGELOG.md`, `RUNNING.md` (one sentence where pairing codes are described)
+- Test: the existing pairing-dialog tests (`grep -rn "QrImageView" console/test`), add to the file that already opens these dialogs
+
+- [ ] **Step 1: Failing tests.**
+  - `clicking the code enlarges it` — open a dialog with a payload (as existing tests do), `tester.view.physicalSize = const Size(1200, 800)`, `devicePixelRatio = 1`; tap the `QrImageView`; pump: two `QrImageView`s exist and the larger one's rendered size (`tester.getSize`) is ≥ 400 on each side (half of 800).
+  - `the enlarged code closes on a click and on Escape` — tap it: back to one `QrImageView`; reopen, `sendKeyEvent(LogicalKeyboardKey.escape)`: back to one, and the pairing dialog underneath is still open.
+  - `the enlarged code carries the same payload` — the large `QrImageView`'s `data` equals the small one's.
+- [ ] **Step 2:** Run — fail.
+- [ ] **Step 3: Implement** as decided.
+- [ ] **Step 4:** `flutter test`, `flutter analyze lib test`.
+- [ ] **Step 5:** CHANGELOG line, RUNNING.md sentence; commit.
