@@ -141,48 +141,13 @@ class _WipeSectionState extends State<WipeSection> {
 
   /// The typed word, or null when the dialog was closed without an answer.
   Future<String?> _askForTheWord() async {
-    final controller = TextEditingController();
     String? typed;
     await showConsoleDialog(
       context,
       'Delete synced data?',
-      Builder(
-        builder: (dialogContext) => Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Text(
-              'This deletes everything on this server: every library, every '
-              'paired device and the recovery code. Each device keeps its own '
-              'library and must be connected again. It cannot be undone.'
-              '\n\nType delete to confirm.',
-              style: Ar.bodyStyle(13.5, color: Ar.dim(0.7), height: 1.55),
-            ),
-            const SizedBox(height: 12),
-            ArField(
-              controller: controller,
-              background: Ar.neutral100,
-              autofocus: true,
-            ),
-            const SizedBox(height: 16),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.end,
-              children: [
-                PillButton(
-                  label: 'Delete',
-                  onTap: () {
-                    typed = controller.text;
-                    Navigator.of(dialogContext).pop();
-                  },
-                ),
-              ],
-            ),
-          ],
-        ),
-      ),
+      _WordBody(onAnswer: (word) => typed = word),
       done: false,
     );
-    controller.dispose();
     return typed;
   }
 
@@ -220,6 +185,101 @@ class _WipeSectionState extends State<WipeSection> {
           Text(said, style: Ar.bodyStyle(13.5)),
         ],
       ],
+    ),
+  );
+}
+
+/// The dialog's body. It owns its controller so that the controller lives as
+/// long as the field does, exit animation included.
+class _WordBody extends StatefulWidget {
+  const _WordBody({required this.onAnswer});
+
+  final ValueChanged<String> onAnswer;
+
+  @override
+  State<_WordBody> createState() => _WordBodyState();
+}
+
+class _WordBodyState extends State<_WordBody> {
+  final _controller = TextEditingController();
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  /// Enter in the field and the button answer alike; whether the word is the
+  /// right one is for the caller to say.
+  void _submit() {
+    widget.onAnswer(_controller.text);
+    Navigator.of(context).pop();
+  }
+
+  @override
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    mainAxisSize: MainAxisSize.min,
+    children: [
+      Text(
+        'This deletes everything on this server: every library, every '
+        'paired device and the recovery code. Each device keeps its own '
+        'library and must be connected again. It cannot be undone.'
+        '\n\nType delete to confirm.',
+        style: Ar.bodyStyle(13.5, color: Ar.dim(0.7), height: 1.55),
+      ),
+      const SizedBox(height: 12),
+      ArField(
+        controller: _controller,
+        background: Ar.neutral100,
+        autofocus: true,
+        onSubmitted: (_) => _submit(),
+      ),
+      const SizedBox(height: 16),
+      Row(
+        mainAxisAlignment: MainAxisAlignment.end,
+        children: [_FocusableButton(label: 'Delete', onActivate: _submit)],
+      ),
+    ],
+  );
+}
+
+/// A `PillButton` that Tab can reach and Enter or Space press. The button
+/// itself is a bare gesture detector and takes no focus, so the ring is
+/// drawn here.
+class _FocusableButton extends StatefulWidget {
+  const _FocusableButton({required this.label, required this.onActivate});
+
+  final String label;
+  final VoidCallback onActivate;
+
+  @override
+  State<_FocusableButton> createState() => _FocusableButtonState();
+}
+
+class _FocusableButtonState extends State<_FocusableButton> {
+  bool _focused = false;
+
+  @override
+  Widget build(BuildContext context) => FocusableActionDetector(
+    onShowFocusHighlight: (on) => setState(() => _focused = on),
+    actions: {
+      ActivateIntent: CallbackAction<ActivateIntent>(
+        onInvoke: (_) {
+          widget.onActivate();
+          return null;
+        },
+      ),
+    },
+    child: DecoratedBox(
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(Ar.radiusLg),
+        border: Border.all(
+          color: _focused ? Ar.dim(0.8) : Colors.transparent,
+          width: 2,
+        ),
+      ),
+      child: PillButton(label: widget.label, onTap: widget.onActivate),
     ),
   );
 }

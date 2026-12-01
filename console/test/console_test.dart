@@ -496,6 +496,51 @@ void main() {
     expect(refreshed, 1, reason: 'no waiting for the next poll');
   });
 
+  group('the delete dialog from the keyboard', () {
+    Future<List<String>> open(WidgetTester tester, String word) async {
+      final seen = await pumpWipe(tester, own: true);
+      await tester.tap(find.text('Delete synced data…'));
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.descendant(
+          of: find.byType(Dialog),
+          matching: find.byType(TextField),
+        ),
+        word,
+      );
+      return seen;
+    }
+
+    testWidgets('Enter after delete submits', (tester) async {
+      final seen = await open(tester, 'delete');
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pumpAndSettle();
+      expect(seen, contains('POST 127.0.0.1 /operator/wipe'));
+    });
+
+    testWidgets('Tab reaches Delete and Enter presses it', (tester) async {
+      final seen = await open(tester, 'delete');
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.pump();
+      final focus = FocusManager.instance.primaryFocus!;
+      expect(
+        focus.context!.findAncestorWidgetOfExactType<FocusableActionDetector>(),
+        isNotNull,
+      );
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+      expect(seen, contains('POST 127.0.0.1 /operator/wipe'));
+    });
+
+    testWidgets('Enter with another word does not wipe', (tester) async {
+      final seen = await open(tester, 'nope');
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pumpAndSettle();
+      expect(seen, isNot(contains('POST 127.0.0.1 /operator/wipe')));
+      expect(find.textContaining('Not deleted'), findsOneWidget);
+    });
+  });
+
   test(
     'the library count is what the server says, else what devices prove',
     () {
