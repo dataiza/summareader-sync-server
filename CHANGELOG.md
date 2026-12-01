@@ -3,7 +3,7 @@
 The version a release is tagged with is the one in `version.go`, and the
 release workflow refuses to publish without a section here that names it.
 
-## Unreleased
+## 3.3.0
 
 - **The server page's *Delete synced data* now empties the whole server**: every library, account, device, recovery code and picture file, keeping only the instance id. Devices keep their own libraries and are refused until connected again, the first one with only the address, since a server with no accounts provisions "My devices" for the first caller. A device's own wipe (`/wipe`) is unchanged.
 - **The page at `/` is now the console's own screens**, built for the browser: the server's status, pairing, the device list and *Delete synced data*, in place of the separate pairing page. `/pair` redirects there. The password is still the operator token, kept in that browser until *Log out* or the same idle logout (`pair_idle_minutes`). A new device is named "A new device" and renamed in the list. The page still loads nothing from anywhere but the server and registers no service worker. `GET /operator/devices` now also carries the overview's counts (`accounts`, `entries`, `blobs`, `bytes`, `computed_at`) beside `devices`. A server built without the page serves a short note at `/` saying how to build it.
