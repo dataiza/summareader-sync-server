@@ -26,6 +26,24 @@ import 'service_cli.dart';
 import 'system_service.dart';
 import 'tray.dart';
 
+/// Where the pairing button goes.
+enum PairRoute { server, firstDeviceLocally, explainAdd }
+
+/// Who answers the pairing button. A server that is up and speaks https is
+/// asked, because it knows whether a library exists, which the window's
+/// device count does not: a library whose devices were all removed is still
+/// one, and a second made beside it syncs nothing. With no server to ask, the
+/// last known library count decides between making one here and explaining.
+PairRoute pairRoute({
+  required bool running,
+  required String? fingerprint,
+  required int libraries,
+}) => running && fingerprint != null
+    ? PairRoute.server
+    : libraries > 0
+    ? PairRoute.explainAdd
+    : PairRoute.firstDeviceLocally;
+
 /// The console: everything that has to talk to a process, a socket or systemd,
 /// wrapped around the view that draws it.
 class ConsoleScreen extends StatefulWidget {
@@ -1156,37 +1174,40 @@ class _ConsoleScreenState extends State<ConsoleScreen>
   }
 
   Future<void> _pair() async {
-    // Whoever answers decides, as it does for the page: a stopped server or
-    // one with no certificate cannot be asked, and only then is this window
-    // the one that knows the library.
-    if (_server.system ||
-        (await _server.running && _server.fingerprint != null)) {
-      return _pairOnServer();
-    }
-    if (_state.libraries > 0) {
-      // A code rather than a curl line to copy. It carries no key — the
-      // server has never held one — so the dialog says which case it is for.
-      final device = await _server.enrol('A new device');
-      if (!mounted) return;
-      if (device == null) {
-        await showAddDevice(
+    if (_server.system) return _pairOnServer();
+    switch (pairRoute(
+      running: await _server.running,
+      fingerprint: _server.fingerprint,
+      libraries: _state.libraries,
+    )) {
+      case PairRoute.server:
+        return _pairOnServer();
+      case PairRoute.explainAdd:
+        // A code rather than a curl line to copy. It carries no key — the
+        // server has never held one — so the dialog says which case it is for.
+        final device = await _server.enrol('A new device');
+        if (!mounted) return;
+        if (device == null) {
+          await showAddDevice(
+            context,
+            _state.devices,
+            _server.addr,
+            _lan,
+            secure: _server.fingerprint != null,
+          );
+          return;
+        }
+        await showDeviceCode(
           context,
-          _state.devices,
+          device,
           _server.addr,
           _lan,
-          secure: _server.fingerprint != null,
+          fingerprint: _server.fingerprint,
         );
+        await _refresh();
         return;
-      }
-      await showDeviceCode(
-        context,
-        device,
-        _server.addr,
-        _lan,
-        fingerprint: _server.fingerprint,
-      );
-      await _refresh();
-      return;
+      case PairRoute.firstDeviceLocally:
+        break;
     }
     try {
       final device = await runFirstDevice(_server);

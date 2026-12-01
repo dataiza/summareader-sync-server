@@ -312,6 +312,20 @@ void main() {
   // one twice. With a library already on the server, offering to create a
   // first device again creates a second, unrelated one — which syncs nothing
   // and looks like it worked.
+  test(
+    'the pairing button asks the server when it can, else the last count',
+    () {
+      PairRoute route(bool running, String? fp, int libraries) =>
+          pairRoute(running: running, fingerprint: fp, libraries: libraries);
+      expect(route(true, 'ab', 1), PairRoute.server);
+      expect(route(true, 'ab', 0), PairRoute.server);
+      expect(route(false, 'ab', 0), PairRoute.firstDeviceLocally);
+      expect(route(true, null, 0), PairRoute.firstDeviceLocally);
+      expect(route(false, null, 1), PairRoute.explainAdd);
+      expect(route(true, null, 1), PairRoute.explainAdd);
+    },
+  );
+
   test('the pairing button knows whether there is already a library', () {
     expect(pairButtonText(0), 'Create first device');
     expect(pairButtonText(3), 'Add a device');
