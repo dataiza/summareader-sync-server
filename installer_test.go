@@ -20,8 +20,8 @@ func TestWindowsInstallerScript(t *testing.T) {
 		`DefaultDirName={autopf}\SummaReader Sync`,
 		"PrivilegesRequiredOverridesAllowed=dialog",
 		"AppVersion={#AppVersion}",
-		`Parameters: "service uninstall --user"; Flags: runhidden`,
-		`Parameters: "service uninstall --system"; Flags: runhidden`,
+		`Parameters: "service uninstall --user"; Flags: runhidden; RunOnceId: "ServiceUninstallUser"`,
+		`Parameters: "service uninstall --system"; Flags: runhidden; RunOnceId: "ServiceUninstallSystem"`,
 	} {
 		if !strings.Contains(iss, want) {
 			t.Errorf("summareader-sync.iss lacks %q", want)
