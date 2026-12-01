@@ -8,10 +8,11 @@ import 'api.dart';
 import 'format.dart';
 import 'pairing_dialogs.dart';
 
-/// The web page's way to empty the library on the server, every synced entry
-/// and picture, with the devices left paired.
-///
-/// Only the page has it. The server deletes in the background and answers how
+/// The way to empty the server, from the web page and the window: every
+/// library with its entries and pictures, then every account with its paired
+/// devices, join codes and recovery code, so the server is as it was when new
+/// (`handleOperatorWipe`). Each device keeps its own library and must be
+/// connected again. The server deletes in the background and answers how
 /// far it has got, so the bar is the server's own count, and a reload halfway
 /// through — or another tab — finds the same deletion and follows it.
 class WipeSection extends StatefulWidget {

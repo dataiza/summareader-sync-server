@@ -14,6 +14,7 @@ import '../screens/console_view.dart';
 import '../screens/device_dialogs.dart';
 import '../screens/pairing_dialogs.dart';
 import '../screens/settings_section.dart';
+import '../screens/wipe_section.dart';
 import 'config.dart';
 import 'lan.dart';
 import 'desktop_entry.dart';
@@ -32,6 +33,29 @@ enum PairRoute { server, firstDeviceLocally, explainAdd }
 /// How many libraries the window believes there are. What the server reports
 /// wins, even at zero. Over plain HTTP it reports nothing, and then a paired
 /// device is proof enough of a library; without that, the last answer stands.
+/// Where the window's own server answers operator routes, or null while it
+/// cannot: stopped, or without a certificate, over plain http, where those
+/// routes are not served. `0.0.0.0` is where it binds, not where it is asked.
+Uri? ownServerUri({
+  required bool running,
+  required String? fingerprint,
+  required String addr,
+}) => !running || fingerprint == null
+    ? null
+    : Uri.parse('https://${addr.replaceFirst('0.0.0.0', '127.0.0.1')}');
+
+/// Delete synced data for whichever server the window shows: the system
+/// service's link when there is one, else its own. Nothing when neither can be
+/// asked.
+Widget? wipeFooter({
+  ServerApi? system,
+  ServerApi? own,
+  required Future<void> Function() done,
+}) => switch (system ?? own) {
+  final api? => WipeSection(key: ObjectKey(api), api: api, done: done),
+  null => null,
+};
+
 int knownLibraries({int? reported, required int devices, required int last}) =>
     reported ?? (devices > 0 && last < 1 ? 1 : last);
 
@@ -160,6 +184,13 @@ class _ConsoleScreenState extends State<ConsoleScreen>
   /// link changes, because the section keeps the api it was built with.
   ServerApi? _systemApi;
   IOClient? _systemClient;
+
+  /// The window's own server, asked with its operator token, for the settings
+  /// and Delete synced data. Rebuilt when the address, the password or whether
+  /// it runs changes, because the sections keep the api they were built with.
+  ServerApi? _ownApi;
+  IOClient? _ownClient;
+  (Uri, String)? _ownKey;
 
   /// Polls in a row on which the system service ran and its link did not
   /// answer, and whether the window has already offered to connect again.
@@ -328,6 +359,7 @@ class _ConsoleScreenState extends State<ConsoleScreen>
   @override
   void dispose() {
     _systemClient?.close();
+    _ownClient?.close();
     _poll.stop();
     _soon?.cancel();
     _autoUpdateTimer?.cancel();
@@ -419,6 +451,7 @@ class _ConsoleScreenState extends State<ConsoleScreen>
           ];
 
     if (!mounted) return;
+    _ownFor(running);
     // Running but not answering is nearly always a server that has just
     // started and is not listening yet. Asked again only at the next poll, the
     // window would show the old counts for half a minute after Start.
@@ -547,6 +580,28 @@ class _ConsoleScreenState extends State<ConsoleScreen>
       _fail(error);
     }
     _manageSystem(link);
+  }
+
+  void _ownFor(bool running) {
+    final uri = _server.system
+        ? null
+        : ownServerUri(
+            running: running,
+            fingerprint: _server.fingerprint,
+            addr: _server.addr,
+          );
+    final key = uri == null ? null : (uri, _server.tokens.operator);
+    if (key == _ownKey) return;
+    _ownClient?.close();
+    _ownKey = key;
+    if (key == null) {
+      _ownClient = null;
+      _ownApi = null;
+      return;
+    }
+    final client = IOClient(pinnedClient(_server.fingerprint));
+    _ownClient = client;
+    _ownApi = ServerApi(client, key.$1, key.$2);
   }
 
   /// Makes this window the system service's remote control at [link], or
@@ -1340,6 +1395,18 @@ class _ConsoleScreenState extends State<ConsoleScreen>
       ),
       null => null,
     },
+    reachedExtra: switch (_ownApi) {
+      final api? => SettingsSection(
+        key: ObjectKey(api),
+        api: api,
+        // The window writes its own tokens, so a 401 is a hand-edited one:
+        // there is no session to log out of.
+        onUnauthorized: () {},
+        omit: const {'http'},
+      ),
+      null => null,
+    },
+    footer: wipeFooter(system: _systemApi, own: _ownApi, done: _refresh),
     onRename: _renameDevice,
     onRevoke: _revokeDevice,
     onResume: _resumeDevice,

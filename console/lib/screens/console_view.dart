@@ -293,6 +293,7 @@ class ConsoleView extends StatefulWidget {
     this.onInstallSystem,
     this.onUninstallSystem,
     this.systemSettings,
+    this.reachedExtra,
     this.footer,
   });
 
@@ -354,6 +355,10 @@ class ConsoleView extends StatefulWidget {
   /// the address section: that section changes a config file the service
   /// does not read.
   final Widget? systemSettings;
+
+  /// Drawn after the address section when there are no [systemSettings]: the
+  /// window's own server's settings, minus the address it edits itself.
+  final Widget? reachedExtra;
 
   /// Drawn after Devices on the main page, for whatever the host of this view
   /// has to add that the view cannot know about.
@@ -471,7 +476,14 @@ class _ConsoleViewState extends State<ConsoleView> {
     ...switch (_config == ConfigPage.program && !state.updatable
         ? ConfigPage.reached
         : _config) {
-      ConfigPage.reached => [widget.systemSettings ?? _address()],
+      ConfigPage.reached => [
+        if (widget.systemSettings case final settings?)
+          settings
+        else ...[
+          _address(),
+          ?widget.reachedExtra,
+        ],
+      ],
       // Nothing of the window's own while the system runs the server: one
       // owner of the address at a time.
       ConfigPage.starting when state.system => [_fromBoot()],
@@ -841,7 +853,7 @@ class _ConsoleViewState extends State<ConsoleView> {
               // by the server — so there is nothing to open until it is up.
               if (state.desktop)
                 PillButton(
-                  label: 'Open dashboard',
+                  label: 'Open PocketBase dashboard',
                   icon: Icons.open_in_new,
                   height: 40,
                   onTap: state.running ? widget.onDashboard : null,

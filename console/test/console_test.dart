@@ -5,6 +5,9 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:summareader_sync_console/screens/wipe_section.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 import 'package:summareader_ui/summareader_ui.dart';
 import 'package:summareader_sync_console/screens/addresses.dart';
@@ -330,6 +333,115 @@ void main() {
       expect(route(true, null, 1), PairRoute.explainAdd);
     },
   );
+
+  test('the window offers Delete synced data for its own server', () {
+    Uri? own(bool running, String? fp, [String addr = '127.0.0.1:8099']) =>
+        ownServerUri(running: running, fingerprint: fp, addr: addr);
+    expect(own(true, 'ab').toString(), 'https://127.0.0.1:8099');
+    // Bound to every interface is not an address to ask on.
+    expect(
+      own(true, 'ab', '0.0.0.0:8099').toString(),
+      'https://127.0.0.1:8099',
+    );
+    // Operator routes 404 over plain http, and nothing answers when stopped.
+    expect(own(false, 'ab'), isNull);
+    expect(own(true, null), isNull);
+  });
+
+  Future<List<String>> pumpWipe(
+    WidgetTester tester, {
+    ServerApi? system,
+    ServerApi? own,
+    Future<void> Function()? done,
+  }) async {
+    final seen = <String>[];
+    ServerApi api(String base) => ServerApi(
+      MockClient((request) async {
+        seen.add('${request.method} ${request.url.host} ${request.url.path}');
+        final body = request.method == 'POST'
+            ? {'running': true}
+            : {'running': false, 'done': true};
+        return http.Response(
+          jsonEncode(body),
+          request.method == 'POST' ? 202 : 200,
+        );
+      }),
+      Uri.parse(base),
+      't',
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: wipeFooter(
+            system: system == null ? null : api('https://system.example:8099'),
+            own: own == null ? null : api('https://127.0.0.1:8099'),
+            done: done ?? () async {},
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    return seen;
+  }
+
+  testWidgets('no api, no Delete synced data', (tester) async {
+    expect(wipeFooter(done: () async {}), isNull);
+  });
+
+  testWidgets('a system service\'s wipe goes to its link', (tester) async {
+    final seen = await pumpWipe(
+      tester,
+      system: ServerApi(
+        MockClient((_) async => http.Response('{}', 200)),
+        Uri.parse('https://x'),
+        't',
+      ),
+      own: ServerApi(
+        MockClient((_) async => http.Response('{}', 200)),
+        Uri.parse('https://x'),
+        't',
+      ),
+    );
+    expect(seen, ['GET system.example /operator/wipe']);
+  });
+
+  testWidgets('after a wipe the window reads the server again at once', (
+    tester,
+  ) async {
+    var refreshed = 0;
+    final seen = await pumpWipe(
+      tester,
+      own: ServerApi(
+        MockClient((_) async => http.Response('{}', 200)),
+        Uri.parse('https://x'),
+        't',
+      ),
+      done: () async => refreshed++,
+    );
+    expect(find.byType(WipeSection), findsOneWidget);
+    expect(seen, ['GET 127.0.0.1 /operator/wipe']);
+    await tester.tap(find.text('Delete synced data…'));
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.enterText(
+      find.descendant(
+        of: find.byType(Dialog),
+        matching: find.byType(TextField),
+      ),
+      'delete',
+    );
+    await tester.tap(find.text('Delete'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(seen.first, 'GET 127.0.0.1 /operator/wipe');
+    expect(seen, contains('POST 127.0.0.1 /operator/wipe'));
+    expect(refreshed, 1, reason: 'no waiting for the next poll');
+    // What that refresh reads is a server with no library.
+    expect(
+      pairRoute(running: true, fingerprint: 'ab', libraries: 0),
+      PairRoute.server,
+    );
+    expect(pairButtonText(0), 'Create first device');
+  });
 
   test(
     'the library count is what the server says, else what devices prove',
@@ -1064,7 +1176,7 @@ void _theTwoPages() {
       expect(find.text('Start at login'), findsNothing);
       // What is pressed rather than read stays with the card it acts on.
       expect(find.text('Start'), findsOneWidget);
-      expect(find.text('Open dashboard'), findsOneWidget);
+      expect(find.text('Open PocketBase dashboard'), findsOneWidget);
       expect(find.text('Create first device'), findsOneWidget);
     });
 

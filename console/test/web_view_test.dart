@@ -32,7 +32,12 @@ Future<void> _show(
 void main() {
   testWidgets('the web page draws no desktop control', (tester) async {
     await _show(tester, _web(), onLogout: () {});
-    for (final text in ['Start', 'Stop', 'Open dashboard', 'Configuration']) {
+    for (final text in [
+      'Start',
+      'Stop',
+      'Open PocketBase dashboard',
+      'Configuration',
+    ]) {
       expect(find.text(text), findsNothing);
     }
     expect(find.textContaining('No summareader-sync'), findsNothing);
