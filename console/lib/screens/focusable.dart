@@ -36,6 +36,14 @@ class _FocusableActivateState extends State<FocusableActivate> {
           return null;
         },
       ),
+      // What Enter sends on the web, and not a kind of ActivateIntent, so
+      // without it only Space pressed anything on the page.
+      ButtonActivateIntent: CallbackAction<ButtonActivateIntent>(
+        onInvoke: (_) {
+          widget.onActivate();
+          return null;
+        },
+      ),
     },
     child: DecoratedBox(
       decoration: BoxDecoration(

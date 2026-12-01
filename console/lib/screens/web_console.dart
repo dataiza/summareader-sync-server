@@ -234,14 +234,37 @@ class _WebConsoleState extends State<WebConsole> with WidgetsBindingObserver {
     });
   }
 
+  /// A Cancel unused codes in progress, during which another press is ignored.
+  bool _cancelling = false;
+
   /// Forgets every code that was shown and never used, one by one through the
   /// route a single Forget uses; a failure is shown once, on the error line.
+  ///
+  /// The list is asked for afresh rather than taken from the screen, which can
+  /// be seconds old: a removal cannot be undone, and a phone that used its code
+  /// since the last refresh would lose its token.
   Future<void> _cancelUnused(ServerApi api) async {
+    if (_cancelling) return;
+    _cancelling = true;
     String? failed;
-    for (final device in _paired.where((d) => d.unused)) {
-      // Every device is tried; the first failure is the one that is shown.
-      final error = await api.remove(device.id);
-      failed ??= error;
+    try {
+      final (status, body) = await api.send('GET', '/operator/devices');
+      if (status != 200 || body == null) {
+        failed = status == 0
+            ? 'The server did not answer.'
+            : 'The server said $status.';
+      } else {
+        for (final device in body['devices'] as List? ?? const []) {
+          if (device is! Map<String, dynamic>) continue;
+          final row = PairedDevice.fromJson(device);
+          if (!row.unused) continue;
+          // Every device is tried; the first failure is the one that is shown.
+          final error = await api.remove(row.id);
+          failed ??= error;
+        }
+      }
+    } finally {
+      _cancelling = false;
     }
     if (!mounted || _api != api) return;
     await _refresh();

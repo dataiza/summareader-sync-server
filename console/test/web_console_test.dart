@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
@@ -61,7 +62,12 @@ class _Server {
   /// The operator token; changing it makes every later request a 401.
   String password = 'good';
 
+  /// Awaited before `/operator/devices` answers, when set, to hold a request
+  /// in flight while the test presses again.
+  Future<void>? hold;
+
   late final http.Client client = MockClient((request) async {
+    if (request.url.path == '/operator/devices') await hold;
     if (request.headers['Authorization'] != 'Bearer $password') {
       return http.Response('{"error":"unauthorized"}', 401);
     }
@@ -173,6 +179,41 @@ void main() {
         if (path == '/operator/remove') (body as Map)['device'],
     ];
     expect(removed, ['u1', 'u2']);
+  });
+
+  testWidgets('cancelling asks afresh and runs once at a time', (tester) async {
+    final server = _Server()
+      ..devices = [
+        {'id': 'u1', 'label': 'A new device'},
+        {'id': 'u2', 'label': 'A new device'},
+      ];
+    await _open(tester, server: server);
+    await _login(tester, 'good');
+    expect(find.text('2 codes shown but not used yet'), findsOneWidget);
+
+    // A phone used u1 since the page last asked, and the removal is not one
+    // that can be taken back.
+    server.devices = [
+      {'id': 'u1', 'label': 'Phone', 'last_seen': '2026-11-30T10:00:00Z'},
+      {'id': 'u2', 'label': 'A new device'},
+    ];
+    final held = Completer<void>();
+    server.hold = held.future;
+    await tester.tap(find.text('Cancel unused codes'));
+    await tester.pump();
+    await tester.tap(find.text('Cancel unused codes'));
+    await tester.pump();
+    server.hold = null;
+    held.complete();
+    await tester.pump();
+    await tester.pump();
+    await tester.pump();
+
+    final removed = [
+      for (final (path, body) in server.posts)
+        if (path == '/operator/remove') (body as Map)['device'],
+    ];
+    expect(removed, ['u2']);
   });
 
   testWidgets('the wrong password is refused and forgotten', (tester) async {

@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:summareader_sync_console/screens/focusable.dart';
 import 'package:summareader_sync_console/screens/wipe_section.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 import 'package:summareader_ui/summareader_ui.dart';
@@ -33,6 +34,7 @@ void main() {
   _startingWithTheWindow();
   _serverIssuedCode();
   _polling();
+  _enterPresses();
 
   test('the container unit passes the bind in as two variables', () {
     final unit = renderUnit(
@@ -1195,7 +1197,165 @@ void _serverIssuedCode() {
       expect(pairButtonText(0), 'Create first device');
       expect(pairButtonText(3), 'Add a device');
     });
+
+    test(
+      'a server without a certificate is not asked for its libraries',
+      () async {
+        // Over plain http the route is not served, and asking would send the
+        // operator token in the clear on every poll for a 404.
+        final dir = Directory.systemTemp.createTempSync('console-plain');
+        addTearDown(() => dir.deleteSync(recursive: true));
+        final asked = <Uri>[];
+        final server = SyncServer(
+          exe: null,
+          dir: dir.path,
+          tokens: const Tokens(metrics: 'sesame', operator: 'open'),
+          addr: '127.0.0.1:8099',
+          client: MockClient((request) async {
+            asked.add(request.url);
+            return http.Response('', 404);
+          }),
+          managedBy: () => false,
+        );
+
+        expect(await server.pairingState(), isNull);
+        expect(asked, isEmpty);
+      },
+    );
+
+    testWidgets('the window draws the code its own server issues', (
+      tester,
+    ) async {
+      // The window's own server has no system link. The token it issues
+      // here is the only copy, so failing after the request loses it.
+      final dir = Directory.systemTemp.createTempSync('console-pair');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final asked = <String>[];
+      final server = _UpServer(
+        dir.path,
+        MockClient((request) async {
+          asked.add('${request.method} ${request.url.path}');
+          if (request.method == 'POST' &&
+              request.url.path == '/operator/pairing') {
+            return http.Response(
+              jsonEncode({
+                'first': true,
+                'payload': pairingPayload('https://127.0.0.1:8099', 'issued'),
+              }),
+              200,
+            );
+          }
+          return http.Response('', 404);
+        }),
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          home: ConsoleScreen(
+            dir: dir.path,
+            configDir: dir.path,
+            addr: '127.0.0.1:8099',
+            environment: {'HOME': dir.path, 'XDG_DATA_HOME': ''},
+            server: server,
+          ),
+        ),
+      );
+      await tester.pump();
+
+      tester.widget<ConsoleView>(find.byType(ConsoleView)).onPair!();
+      await tester.pumpAndSettle();
+
+      expect(asked, contains('POST /operator/pairing'));
+      expect(find.text('Paste this into SummaReader'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('cancelling unused codes asks afresh and runs once at a time', (
+      tester,
+    ) async {
+      final dir = Directory.systemTemp.createTempSync('console-cancel');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      var devices = <Map<String, dynamic>>[
+        {'id': 'u1', 'label': 'A new device'},
+        {'id': 'u2', 'label': 'A new device'},
+      ];
+      Future<void>? hold;
+      final removed = <Object?>[];
+      final server = _UpServer(
+        dir.path,
+        MockClient((request) async {
+          final path = request.url.path;
+          if (path == '/overview') {
+            await hold;
+            return http.Response(jsonEncode({'devices': devices}), 200);
+          }
+          if (path == '/operator/remove') {
+            removed.add((jsonDecode(request.body) as Map)['device']);
+            return http.Response('{}', 200);
+          }
+          return http.Response('', 404);
+        }),
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          home: ConsoleScreen(
+            dir: dir.path,
+            configDir: dir.path,
+            addr: '127.0.0.1:8099',
+            environment: {'HOME': dir.path, 'XDG_DATA_HOME': ''},
+            server: server,
+          ),
+        ),
+      );
+      // The first refresh lists the network's addresses for real, which
+      // no pump finishes.
+      ConsoleView view() =>
+          tester.widget<ConsoleView>(find.byType(ConsoleView));
+      for (var i = 0; i < 100 && view().state.paired.isEmpty; i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 20)),
+        );
+        await tester.pump();
+      }
+      expect(view().state.paired.where((d) => d.unused), hasLength(2));
+
+      // A phone used u1 since the window last asked, and the removal is not
+      // one that can be taken back.
+      devices = [
+        {'id': 'u1', 'label': 'Phone', 'last_seen': '2026-11-30T10:00:00Z'},
+        {'id': 'u2', 'label': 'A new device'},
+      ];
+      final held = Completer<void>();
+      hold = held.future;
+      view().onCancelUnused!();
+      view().onCancelUnused!();
+      hold = null;
+      held.complete();
+      await tester.pump();
+      await tester.pump();
+
+      expect(removed, ['u2']);
+    });
   });
+}
+
+/// The window's own server, up and holding a certificate, answered by
+/// [client] rather than by a process this test would have to start.
+class _UpServer extends SyncServer {
+  _UpServer(String dir, http.Client client)
+    : super(
+        exe: null,
+        dir: dir,
+        tokens: const Tokens(metrics: 'sesame', operator: 'open'),
+        addr: '127.0.0.1:8099',
+        client: client,
+        managedBy: () => false,
+      );
+
+  @override
+  Future<bool> get running async => true;
+
+  @override
+  String? get fingerprint => 'ab' * 32;
 }
 
 /// The window's own convenience, which is not the systemd unit above it.
@@ -2078,5 +2238,41 @@ void _leavingAField() {
         expect(find.text('8099'), findsWidgets, reason: nonsense);
       }
     });
+  });
+}
+
+/// On the web Enter arrives as a button's activation rather than the generic
+/// one, so a focused target has to answer both or the page ignores Enter.
+void _enterPresses() {
+  testWidgets('Enter presses a focused target as the web page sends it', (
+    tester,
+  ) async {
+    var pressed = 0;
+    // Modal, so the app's own Enter, which on this platform is the generic
+    // activation, cannot answer in its place.
+    final manager = ShortcutManager(
+      shortcuts: const {
+        SingleActivator(LogicalKeyboardKey.enter): ButtonActivateIntent(),
+      },
+      modal: true,
+    );
+    addTearDown(manager.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Shortcuts.manager(
+          manager: manager,
+          child: FocusableActivate(
+            onActivate: () => pressed++,
+            child: const Text('Delete'),
+          ),
+        ),
+      ),
+    );
+    Focus.of(tester.element(find.text('Delete'))).requestFocus();
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pump();
+
+    expect(pressed, 1);
   });
 }

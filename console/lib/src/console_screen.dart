@@ -107,7 +107,13 @@ class ConsoleScreen extends StatefulWidget {
     this.install = false,
     this.updateKey,
     this.window,
+    this.server,
   });
+
+  /// The server the window keeps, made here from [dir] and [addr] when null,
+  /// which is everywhere but a test: one that has to say the server is up and
+  /// answer for it without a process or a socket brings its own.
+  final SyncServer? server;
 
   /// The window's own controls and its tray icon. Null in a test, which has
   /// neither a desktop to put an icon on nor a window to hide; the console
@@ -215,6 +221,10 @@ class _ConsoleScreenState extends State<ConsoleScreen>
   int _systemSilent = 0;
   bool _relinkOffered = false;
 
+  /// Every device row the server last reported, unused codes included; see
+  /// [_refresh]. Not the paired count the state shows.
+  int _deviceRows = 0;
+
   @override
   void initState() {
     super.initState();
@@ -259,15 +269,17 @@ class _ConsoleScreenState extends State<ConsoleScreen>
       unawaited(narrow(unitPath()).catchError((Object e) => _fail(e)));
     }
 
-    _server = SyncServer(
-      exe: exe,
-      dir: _dir,
-      configDir: widget.configDir,
-      httpFlag: widget.httpFlag,
-      tokens: resolveTokens(readConfig(widget.configDir), unit),
-      addr: installed.isEmpty ? widget.addr : installed,
-      cli: cli,
-    );
+    _server =
+        widget.server ??
+        SyncServer(
+          exe: exe,
+          dir: _dir,
+          configDir: widget.configDir,
+          httpFlag: widget.httpFlag,
+          tokens: resolveTokens(readConfig(widget.configDir), unit),
+          addr: installed.isEmpty ? widget.addr : installed,
+          cli: cli,
+        );
     // The container unit is a systemd one, so Linux only.
     _compose = exe == null || !Platform.isLinux ? null : composeFile(exe, _dir);
     _docker = serviceDocker();
@@ -498,12 +510,13 @@ class _ConsoleScreenState extends State<ConsoleScreen>
     }
 
     // Every row, an unused code included: it is still a row in a library, so
-    // it still proves the library exists. What is shown is `pairedCount`.
+    // it still proves the library exists. What is shown is `pairedCount`, so
+    // the last row count is kept apart from it rather than read back.
     final deviceRows = devices != null
         ? devices.length
         : metrics != null
         ? gauge(metrics, 'summareader_server_devices').round()
-        : _state.devices;
+        : _deviceRows;
     // Only a device the server has heard from is paired. Without a live list
     // the rows are all there is to show.
     final pairedCount = devices != null
@@ -512,6 +525,7 @@ class _ConsoleScreenState extends State<ConsoleScreen>
 
     setState(() {
       _lan = lan;
+      _deviceRows = deviceRows;
       _state = ConsoleState(
         dir: _dir,
         addr: _server.link?.authority ?? _server.addr,
@@ -1339,24 +1353,35 @@ class _ConsoleScreenState extends State<ConsoleScreen>
       _fail(body?['error'] ?? 'The server said $status.');
       return;
     }
-    // Drawn as the window draws its own server's code, from where the
-    // service binds rather than from the loopback address the window asked
-    // it on, which no phone can reach. Its own settings say where it binds.
-    final link = _server.link!;
-    final settings = await _systemApi?.config();
-    if (!mounted) return;
-    final bind =
-        settings?.settings.where((row) => row.key == 'http').firstOrNull?.value
-            as String? ??
-        '0.0.0.0:${Uri.parse(link.address).port}';
-    final code = systemCodeHosts(bind, _lan);
+    // The window's own server is drawn from where it binds, as every code of
+    // its own has been. A system service's is drawn from where the service
+    // binds rather than from the loopback address the window asked it on,
+    // which no phone can reach; its own settings say where that is.
+    var addr = _server.addr;
+    var lan = _lan;
+    var fingerprint = _server.fingerprint;
+    if (_server.link case final link?) {
+      final settings = await _systemApi?.config();
+      if (!mounted) return;
+      final bind =
+          settings?.settings
+                  .where((row) => row.key == 'http')
+                  .firstOrNull
+                  ?.value
+              as String? ??
+          '0.0.0.0:${Uri.parse(link.address).port}';
+      final code = systemCodeHosts(bind, _lan);
+      addr = code.addr;
+      lan = code.lan;
+      fingerprint = link.fingerprint.isEmpty ? null : link.fingerprint;
+    }
     final device = FirstDevice(accountId: '', deviceId: '', token: token);
     await (body['first'] == true ? showFirstDeviceToken : showDeviceCode)(
       context,
       device,
-      code.addr,
-      code.lan,
-      fingerprint: link.fingerprint.isEmpty ? null : link.fingerprint,
+      addr,
+      lan,
+      fingerprint: fingerprint,
     );
     await _refresh();
   }
@@ -1389,14 +1414,36 @@ class _ConsoleScreenState extends State<ConsoleScreen>
     done: _refresh,
   );
 
+  /// A Cancel unused codes in progress, during which another press is ignored.
+  bool _cancelling = false;
+
   /// Forgets every code that was shown and never used, one by one through the
   /// route a single Forget uses. A failure is reported on the error line, once.
+  ///
+  /// The list is asked for afresh rather than taken from the screen, which can
+  /// be half a minute old: a removal cannot be undone, and a phone that used
+  /// its code since the last poll would lose its token.
   Future<void> _cancelUnused() async {
+    if (_cancelling) return;
+    _cancelling = true;
     String? failed;
-    for (final device in _state.paired.where((d) => d.unused)) {
-      final error = await _server.remove(device.id);
-      failed ??= error;
+    try {
+      final overview = await _server.overview();
+      if (overview == null) {
+        failed = 'could not reach the server';
+      } else {
+        for (final row in overview['devices'] as List<dynamic>? ?? const []) {
+          final device = PairedDevice.fromJson(row as Map<String, dynamic>);
+          if (!device.unused) continue;
+          // Every device is tried; the first failure is the one reported.
+          final error = await _server.remove(device.id);
+          failed ??= error;
+        }
+      }
+    } finally {
+      _cancelling = false;
     }
+    if (!mounted) return;
     await _refresh();
     if (failed != null) _fail(failed);
   }
