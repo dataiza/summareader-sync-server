@@ -8,10 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"reflect"
-	"sort"
 	"strings"
-	"sync"
 	"testing"
 
 	"github.com/pocketbase/pocketbase/core"
@@ -59,25 +56,11 @@ func apiStatus(err error) int {
 	return 0
 }
 
-func pairingCode(t *testing.T, app core.App, label string) pairingResponse {
-	t.Helper()
-	recorder, err := callPairing(t, app, handlePairingCode, http.MethodPost,
-		"127.0.0.1:8099", "op", `{"label":"`+label+`"}`)
-	if err != nil || recorder.Code != http.StatusOK {
-		t.Fatalf("pairing: %v %d %s", err, recorder.Code, recorder.Body)
-	}
-	var answer pairingResponse
-	if err := json.Unmarshal(recorder.Body.Bytes(), &answer); err != nil {
-		t.Fatal(err)
-	}
-	return answer
-}
-
 // The operator token must never cross plain HTTP (--insecure-http).
 func TestPairingRoutesRefusePlainHTTP(t *testing.T) {
 	app := emptyTestApp(t)
 	t.Setenv("SUMMAREADER_OPERATOR_TOKEN", "op")
-	for _, h := range []func(*core.RequestEvent) error{handlePairingState, handlePairingCode} {
+	for _, h := range []func(*core.RequestEvent) error{handlePairingState, handleIssueInvite} {
 		event := &core.RequestEvent{App: app}
 		event.Request = httptest.NewRequest(http.MethodPost, "/", strings.NewReader("{}"))
 		event.Request.Header.Set("Authorization", "Bearer op")
@@ -95,10 +78,6 @@ func TestPairingWantsThePassword(t *testing.T) {
 	_, err := callPairing(t, app, handlePairingState, http.MethodGet, "h", "wrong", "")
 	if apiStatus(err) != http.StatusUnauthorized {
 		t.Fatalf("got %v, want a 401", err)
-	}
-	_, err = callPairing(t, app, handlePairingCode, http.MethodPost, "h", "wrong", `{}`)
-	if apiStatus(err) != http.StatusUnauthorized {
-		t.Fatalf("POST got %v, want a 401", err)
 	}
 }
 
@@ -122,88 +101,6 @@ func TestPairingStateCountsLibraries(t *testing.T) {
 	}
 	if state.Libraries != 0 || state.Fingerprint != fingerprint {
 		t.Fatalf("state is %+v", state)
-	}
-}
-
-// Review Focus 2: a second press after the first enrolls, never creates.
-func TestFirstPairingCreatesTheLibraryThenEnrolls(t *testing.T) {
-	app := emptyTestApp(t)
-	t.Setenv("SUMMAREADER_OPERATOR_TOKEN", "op")
-
-	first := pairingCode(t, app, "Phone")
-	if !first.First {
-		t.Fatal("the first pairing did not say it made the library")
-	}
-	second := pairingCode(t, app, "Tablet")
-	if second.First {
-		t.Fatal("the second pairing made another library")
-	}
-
-	total, err := app.CountRecords(collAccounts)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if total != 1 {
-		t.Fatalf("%d libraries", total)
-	}
-
-	var payload struct {
-		DeviceToken string `json:"device_token"`
-	}
-	if err := json.Unmarshal([]byte(second.Payload), &payload); err != nil {
-		t.Fatal(err)
-	}
-	account, _, err := accountForToken(app, payload.DeviceToken)
-	if err != nil {
-		t.Fatalf("the issued token does not resolve: %v", err)
-	}
-	devices, err := listDevices(app, account)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(devices) != 2 {
-		t.Fatalf("%d devices", len(devices))
-	}
-	if !strings.Contains(second.QRSVG, "<svg") {
-		t.Fatal("no QR drawn")
-	}
-}
-
-func TestPairingRefusesWithTwoLibraries(t *testing.T) {
-	app := emptyTestApp(t)
-	t.Setenv("SUMMAREADER_OPERATOR_TOKEN", "op")
-	for _, name := range []string{"One", "Two"} {
-		if _, err := createAccount(app, name, "Desktop"); err != nil {
-			t.Fatal(err)
-		}
-	}
-	recorder, err := callPairing(t, app, handlePairingCode, http.MethodPost, "h", "op", `{}`)
-	if err != nil || recorder.Code != http.StatusConflict {
-		t.Fatalf("got %v %d, want a 409", err, recorder.Code)
-	}
-}
-
-func TestPairingPayloadMatchesTheConsole(t *testing.T) {
-	payload := pairingPayload("https://h:1", "t", "ab")
-	if !strings.HasPrefix(payload, `{"version":2,"server":`) {
-		t.Fatalf("not in the console's order: %s", payload)
-	}
-	var fields map[string]any
-	if err := json.Unmarshal([]byte(payload), &fields); err != nil {
-		t.Fatal(err)
-	}
-	keys := []string{}
-	for key := range fields {
-		keys = append(keys, key)
-	}
-	sort.Strings(keys)
-	want := []string{"device_token", "server", "server_fingerprint", "version"}
-	if !reflect.DeepEqual(keys, want) {
-		t.Fatalf("keys are %v", keys)
-	}
-	if fields["version"] != float64(2) || fields["server"] != "https://h:1" ||
-		fields["device_token"] != "t" || fields["server_fingerprint"] != "ab" {
-		t.Fatalf("payload is %v", fields)
 	}
 }
 
@@ -232,53 +129,9 @@ func TestPairingServerURL(t *testing.T) {
 func TestPairingIsNotCached(t *testing.T) {
 	app := emptyTestApp(t)
 	t.Setenv("SUMMAREADER_OPERATOR_TOKEN", "op")
-	recorder, err := callPairing(t, app, handlePairingCode, http.MethodPost, "h", "op", `{}`)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if recorder.Header().Get("Cache-Control") != "no-store" {
-		t.Fatal("a live token may be cached")
-	}
-	recorder, err = callPairing(t, app, handlePairingState, http.MethodGet, "h", "op", "")
+	recorder, err := callPairing(t, app, handlePairingState, http.MethodGet, "h", "op", "")
 	if err != nil || recorder.Header().Get("Cache-Control") != "no-store" {
 		t.Fatal("the state may be cached")
-	}
-}
-
-// Review Focus 2, as it happens: two first presses at once.
-func TestTwoFirstPressesMakeOneLibrary(t *testing.T) {
-	app := emptyTestApp(t)
-	t.Setenv("SUMMAREADER_OPERATOR_TOKEN", "op")
-	var wg sync.WaitGroup
-	codes := make([]int, 2)
-	for i := range codes {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			recorder, err := callPairing(t, app, handlePairingCode, http.MethodPost, "h", "op", `{}`)
-			if err == nil {
-				codes[i] = recorder.Code
-			}
-		}()
-	}
-	wg.Wait()
-	// Both answered, so neither press lost to a busy database.
-	if codes[0] != http.StatusOK || codes[1] != http.StatusOK {
-		t.Fatalf("answers were %v", codes)
-	}
-	accounts := []*core.Record{}
-	if err := app.RecordQuery(collAccounts).All(&accounts); err != nil {
-		t.Fatal(err)
-	}
-	if len(accounts) != 1 {
-		t.Fatalf("%d libraries", len(accounts))
-	}
-	devices, err := listDevices(app, accounts[0].Id)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(devices) != 2 {
-		t.Fatalf("%d devices", len(devices))
 	}
 }
 
@@ -303,9 +156,9 @@ func TestPairingWithPublicCertificateCarriesNoFingerprint(t *testing.T) {
 		t.Fatalf("the state carries a fingerprint: %v", state)
 	}
 
-	recorder, err = callPairing(t, app, handlePairingCode, http.MethodPost, "h", "op", `{}`)
+	recorder, err = callPairing(t, app, handleIssueInvite, http.MethodPost, "h", "op", "")
 	if err != nil || recorder.Code != http.StatusOK {
-		t.Fatalf("pairing: %v %d", err, recorder.Code)
+		t.Fatalf("invite: %v %d", err, recorder.Code)
 	}
 	var answer map[string]any
 	if err := json.Unmarshal(recorder.Body.Bytes(), &answer); err != nil {
@@ -317,18 +170,11 @@ func TestPairingWithPublicCertificateCarriesNoFingerprint(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(app.DataDir(), certFile)); !os.IsNotExist(err) {
 		t.Fatal("a self-signed certificate was made beside the public one")
 	}
-	if answer["server"] != "https://sync.example.org" {
-		t.Fatalf("server is %v", answer["server"])
+	if !strings.Contains(answer["payload"].(string), `"server":"https://sync.example.org"`) {
+		t.Fatalf("payload is %v", answer["payload"])
 	}
 	if strings.Contains(answer["payload"].(string), "server_fingerprint") {
 		t.Fatalf("the payload carries a fingerprint: %v", answer["payload"])
-	}
-}
-
-func TestPairingPayloadOmitsAnEmptyFingerprint(t *testing.T) {
-	got := pairingPayload("s", "tok", "")
-	if got != `{"version":2,"server":"s","device_token":"tok"}` {
-		t.Fatalf("got %s", got)
 	}
 }
 

@@ -65,6 +65,7 @@ void main() {
     late HttpServer https;
     late Directory dir;
     var requests = 0;
+    var asked = '';
 
     setUp(() async {
       requests = 0;
@@ -75,6 +76,7 @@ void main() {
       https = await HttpServer.bindSecure('127.0.0.1', 0, context);
       https.listen((request) {
         requests++;
+        asked = '${request.uri.path} ${request.headers.value('authorization')}';
         request.response
           ..headers.contentType = ContentType.json
           ..write(jsonEncode({'devices': <Object>[]}))
@@ -103,6 +105,12 @@ void main() {
       expect(server.fingerprint, _fixtureFingerprint);
       expect(await server.overview(), {'devices': <Object>[]});
       expect(requests, 1);
+    });
+
+    test('its own devices come from the operator route, which names the '
+        'libraries', () async {
+      await serverWith(_fixtureCert).overview();
+      expect(asked, '/operator/devices Bearer o');
     });
 
     test('and refuses a server whose certificate is not that one', () async {
@@ -169,7 +177,7 @@ void main() {
       expect(await server.overview(), isNull);
       expect(await server.healthy(), isFalse);
       expect(await server.rename('d', 'x'), 'could not reach the server');
-      expect((await server.pairing()).$1, 0);
+      expect((await server.invite()).$1, 0);
       expect(requests, 0);
     });
   });
@@ -177,17 +185,17 @@ void main() {
   test('the code carries the fingerprint, and the address is https', () {
     final decoded =
         jsonDecode(
-              pairingPayload(
+              invitePayload(
                 'https://10.10.20.1:8099',
-                'a-token',
+                'ABCDEFGH',
                 fingerprint: _fixtureFingerprint,
               ),
             )
             as Map<String, dynamic>;
     expect(decoded['server'], 'https://10.10.20.1:8099');
     expect(decoded['server_fingerprint'], _fixtureFingerprint);
-    // Still version 2: an app that does not know the field fails closed on
-    // the certificate by itself.
-    expect(decoded['version'], 2);
+    // Version 3 since card 1199: a code, not a token, which an app that
+    // cannot spend one refuses rather than misreads.
+    expect(decoded['version'], 3);
   });
 }

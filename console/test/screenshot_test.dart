@@ -42,16 +42,13 @@ void main() {
     //
     // A small real install: one library, three devices that have been in use
     // for a while, and the server up — which is the only state in which the
-    // dashboard button is worth showing, since that is when it is live. Three
-    // devices is also what makes the third button read "Add a device", which
-    // is the state a reader of the documentation is most likely to be in.
+    // dashboard button is worth showing, since that is when it is live.
     final now = DateTime.now();
     final state = ConsoleState(
       dir: '/home/you/.config/summareader-sync',
       addr: '192.168.1.24:8099',
       running: true,
       devices: 3,
-      libraries: 1,
       entries: 1284,
       bytes: 13 * 1024 * 1024,
       serverBinary: '/home/you/.local/bin/summareader-sync',

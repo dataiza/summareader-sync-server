@@ -32,11 +32,12 @@ class ConsoleState {
     this.managed = false,
     this.system = false,
     this.devices = 0,
-    this.libraries = 0,
+    this.invites = 0,
     this.entries = 0,
     this.bytes = 0,
     this.statsAt,
     this.paired = const [],
+    this.libraryRows = const [],
     this.hosts = const [],
     this.atLogin = false,
     this.autostart = false,
@@ -116,9 +117,8 @@ class ConsoleState {
 
   final int devices;
 
-  /// How many libraries the server holds, which and not [devices] decides
-  /// whether pairing makes the first device or adds one.
-  final int libraries;
+  /// One-time server codes issued and not spent yet. Card 1199.
+  final int invites;
   final int entries;
   final int bytes;
 
@@ -128,6 +128,10 @@ class ConsoleState {
   final DateTime? statsAt;
 
   final List<PairedDevice> paired;
+
+  /// Each library on the server, in the order it was made. With more than one
+  /// the device list is grouped under them. Card 1197.
+  final List<ServerLibrary> libraryRows;
 
   /// The addresses the bind chooser offers, already in the order it offers
   /// them: the two decisions, then what this machine answers on.
@@ -219,11 +223,12 @@ class ConsoleState {
     managed: managed,
     system: system,
     devices: devices,
-    libraries: libraries,
+    invites: invites,
     entries: entries,
     bytes: bytes,
     statsAt: statsAt,
     paired: paired,
+    libraryRows: libraryRows,
     hosts: hosts,
     atLogin: atLogin,
     autostart: autostart ?? this.autostart,
@@ -789,6 +794,8 @@ class _ConsoleViewState extends State<ConsoleView> {
 
   Widget _status() {
     final missing = state.serverBinary == null;
+    // The web page is served by the server, so it is never stopped.
+    final stopped = state.desktop && !state.running;
     return _section(
       'Status',
       'Whether the server is up, where it is, and who is running it.',
@@ -873,14 +880,23 @@ class _ConsoleViewState extends State<ConsoleView> {
                   height: 40,
                   onTap: state.running ? widget.onDashboard : null,
                 ),
+              // The window's own server issues the code, so there is none to
+              // be had while it is stopped. Card 1199.
               PillButton(
-                label: pairButtonText(state.libraries),
+                label: addButtonText,
                 icon: Icons.qr_code_2,
                 height: 40,
-                onTap: widget.onPair,
+                onTap: stopped ? null : widget.onPair,
               ),
             ],
           ),
+          if (stopped) ...[
+            const SizedBox(height: 8),
+            Text(
+              'Start the server to add a device.',
+              style: Ar.bodyStyle(12.5, color: Ar.dim(0.6)),
+            ),
+          ],
         ],
       ),
     );
@@ -890,34 +906,72 @@ class _ConsoleViewState extends State<ConsoleView> {
   /// been stopped is something whoever stopped it should still be able to see.
   /// A code nobody has used yet is not a device: closing the dialog does not
   /// pair anything, so those are counted under the list and can be cancelled.
+  ///
+  /// With more than one library each heads its own devices, by the name the
+  /// app gave it or by its place in the order they were made, so a server
+  /// holding several says which devices sync which. One library needs no
+  /// heading. The name is drawn as text and nothing else: it is whatever
+  /// somebody typed. Card 1197.
   Widget _devices() {
-    final paired = [
-      for (final d in state.paired)
-        if (d.paired) d,
-    ];
-    final unused = state.paired.where((d) => d.unused).length;
+    final libraries = state.libraryRows;
+    final grouped = libraries.length > 1;
+    final dim = Ar.bodyStyle(13.5, color: Ar.dim(0.6));
+    Iterable<PairedDevice> on(ServerLibrary library) =>
+        state.paired.where((d) => d.account == library.id);
+    List<Widget> group(Iterable<PairedDevice> rows) {
+      final paired = [
+        for (final d in rows)
+          if (d.paired) d,
+      ];
+      final unused = rows.where((d) => d.unused).length;
+      return [
+        if (paired.isEmpty)
+          Text('No devices paired yet.', style: dim)
+        else
+          for (final device in paired) _deviceRow(device),
+        if (unused > 0)
+          Text('${plural(unused, 'code')} shown but not used yet', style: dim),
+      ];
+    }
+
     return _section(
       'Devices',
       'Who is paired with this server, and when each was last heard from.',
       _card([
-        if (paired.isEmpty)
-          Text(
-            'No devices paired yet.',
-            style: Ar.bodyStyle(13.5, color: Ar.dim(0.6)),
-          )
+        if (!grouped)
+          ...group(state.paired)
         else
-          for (final device in paired) _deviceRow(device),
-        if (unused > 0) ...[
-          Text(
-            '${plural(unused, 'code')} shown but not used yet',
-            style: Ar.bodyStyle(13.5, color: Ar.dim(0.6)),
-          ),
-          if (widget.onCancelUnused != null)
-            PillButton(
-              label: 'Cancel unused codes',
-              onTap: widget.onCancelUnused,
+          for (final (i, library) in libraries.indexed) ...[
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  library.label.isEmpty ? 'Library ${i + 1}' : library.label,
+                  style: Ar.bodyStyle(15, weight: FontWeight.w600),
+                ),
+                Text(
+                  '${plural(on(library).where((d) => d.paired).length, 'device')}'
+                  ' · ${plural(library.entries, 'entry')} · '
+                  '${megabytes(library.bytes)}',
+                  style: Ar.bodyStyle(12.5, color: Ar.dim(0.6)),
+                ),
+              ],
             ),
-        ],
+            ...group(on(library)),
+          ],
+        // Counted apart from the device tokens, which belong to a library:
+        // a server code belongs to none until it is spent. Card 1199.
+        if (state.invites > 0)
+          Text(
+            '${plural(state.invites, 'server code')} not used yet',
+            style: dim,
+          ),
+        if ((state.invites > 0 || state.paired.any((d) => d.unused)) &&
+            widget.onCancelUnused != null)
+          PillButton(
+            label: 'Cancel unused codes',
+            onTap: widget.onCancelUnused,
+          ),
       ]),
     );
   }

@@ -222,11 +222,13 @@ func TestAWipeGivesTheSpaceBack(t *testing.T) {
 	}
 }
 
-// The page's wipe leaves the server as if new: no account, device, event or
-// picture file, so the first app with only an address provisions again.
+// The page's wipe leaves the server as if new: no account, device, event,
+// server code or picture file, so the next library comes from a new code.
 func TestOperatorWipeLeavesAServerThatProvisionsAgain(t *testing.T) {
+	freshFailures(t)
 	app := emptyTestApp(t)
 	t.Setenv("SUMMAREADER_OPERATOR_TOKEN", "op")
+	before := issueInvite(t, app).Code
 	first, err := createAccount(app, "My library", "Phone")
 	if err != nil {
 		t.Fatal(err)
@@ -246,7 +248,7 @@ func TestOperatorWipeLeavesAServerThatProvisionsAgain(t *testing.T) {
 	if end := waitForOperatorWipe(t, app); end.Error != "" {
 		t.Fatalf("ended as %+v", end)
 	}
-	for _, coll := range []string{collAccounts, collDevices, collEvents, collEntries, collBlobs} {
+	for _, coll := range []string{collAccounts, collDevices, collEvents, collEntries, collBlobs, collInvites} {
 		if n, _ := app.CountRecords(coll); n != 0 {
 			t.Fatalf("%s still holds %d rows", coll, n)
 		}
@@ -257,7 +259,13 @@ func TestOperatorWipeLeavesAServerThatProvisionsAgain(t *testing.T) {
 	if instanceId(app) == "" {
 		t.Fatal("the instance id went")
 	}
-	if res := callCreateAccount(t, app, ""); res.Code != http.StatusOK {
+	if res := callCreateAccount(t, app, ""); res.Code != http.StatusForbidden {
+		t.Fatalf("no code after the wipe answered %d, want 403", res.Code)
+	}
+	if res := spend(t, app, fromLAN, `{"invite":"`+before+`"}`); res.Code != http.StatusForbidden {
+		t.Fatalf("a code from before the wipe answered %d, want 403", res.Code)
+	}
+	if res := spend(t, app, fromLAN, `{"invite":"`+issueInvite(t, app).Code+`"}`); res.Code != http.StatusOK {
 		t.Fatalf("provisioning after the wipe answered %d: %s", res.Code, res.Body.String())
 	}
 }

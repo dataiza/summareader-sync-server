@@ -55,7 +55,7 @@ be capable of catching the bug rather than merely passing.
 
 | Knows | Does not know |
 |---|---|
-| account ids | who the account belongs to |
+| account ids, and the name the app gives each library | who the account belongs to |
 | device tokens | what any device is called by its owner |
 | sequence numbers | what order means to the client |
 | ciphertext, by size | anything inside it |
@@ -68,12 +68,13 @@ path.
 
 ```
 POST /enroll     issue a token for another device on this account
-POST /accounts   make a new account and its first device token — no token while the server has none, otherwise any device's
+POST /accounts   make a new account and its first device token — a one-time server code, or any device's token; `library` names it
 POST /recovery   record what a typed recovery code must later prove
 POST /join       trade proof of that code for a token — no token required
 GET  /devices    list them — never with their tokens
 POST /revoke     stop one syncing
 POST /rename     the caller says what it is called
+POST /library    the caller says what its library is called; empty clears it
 ```
 
 ## The operator's own routes
@@ -83,19 +84,19 @@ POST /operator/rename   {device, label}   rename any device on this server
 POST /operator/revoke   {device}          stop any device syncing, reversibly
 POST /operator/resume   {device}          let a stopped device sync again
 POST /operator/remove   {device}          forget a device entirely
-POST /operator/enroll   {label}           issue a token into the one library
+POST /operator/invites                    a one-time code a device spends on /accounts
+DELETE /operator/invites                  cancel every code not spent yet
 ```
 
-`/operator/enroll` was deliberately absent, on the reasoning that a token
-minted here is useless because this server has never held the key. That is
-true of a device which has never held the key either, and false of one that
-has — and the second case is the common one: a server rebuilt, a device
-stopped and coming back. The app has always accepted a pairing code carrying
-an address and a token and no key, so the window draws one, and says plainly
-which of the two cases it is for.
-
-It enrols into the account already on the server and never creates a second
-one, which is the mistake the pair button used to make.
+An empty server used to give its first library to whoever asked first, and
+the window's *Create first device* made a library before any device had asked
+for one. A one-time code puts the operator in between: the window or the page
+issues it, and the device spends it to make its library under the app's name
+for it, paired in the same step. It carries an address, a fingerprint and
+itself, never a token or a key; the server keeps its SHA-256 and its expiry.
+`/operator/enroll`, which issued a keyless token into the one library for a
+device coming back to it, went with the old buttons: that device joins with
+the app's own code, which carries the key.
 
 Stopping and removing are different things and the difference is worth stating:
 a stopped device keeps its row, its name and its token, and `resume` puts it

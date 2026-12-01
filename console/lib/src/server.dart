@@ -353,13 +353,19 @@ class SyncServer {
   /// a dialog: this runs on every poll, and a server that is down is
   /// already saying so on the line above.
   ///
-  /// A system service's comes from the operator's route, which answers the
-  /// same shape to the password the window holds.
-  Future<Map<String, dynamic>?> overview() => _asking(
-    tokens.metrics,
-    (api) => api.getJson(system ? '/operator/devices' : '/overview'),
-    null,
-  );
+  /// It comes from the operator's route, which answers the same shape and
+  /// names each library (card 1197), and which a system service answers to
+  /// the password the window holds. Only over TLS: without a certificate the
+  /// window asks `/overview` on the metrics token, as it used to, and the
+  /// libraries are numbered rather than named.
+  Future<Map<String, dynamic>?> overview() {
+    final named = system || fingerprint != null;
+    return _asking(
+      named ? tokens.operator : tokens.metrics,
+      (api) => api.getJson(named ? '/operator/devices' : '/overview'),
+      null,
+    );
+  }
 
   /// The Prometheus text, for the two numbers /overview does not carry in the
   /// same shape. One request, parsed for what it needs.
@@ -369,29 +375,17 @@ class SyncServer {
       ? null
       : await _asking(tokens.metrics, (api) => api.text('/metrics'), null);
 
-  /// A pairing code the server draws itself, as the web page asks for one:
-  /// it makes the library when there is none. A system service's library is
-  /// not a file this window may run `first-device` against.
-  Future<(int, Map<String, dynamic>?)> pairing() => _asking(
-    tokens.operator,
-    (api) => api.send('POST', '/operator/pairing', {'label': 'A new device'}),
-    (0, null),
-  );
+  /// A one-time server code for *Add this server to a device*, as the web
+  /// page asks for one. Card 1199.
+  Future<(int, Map<String, dynamic>?)> invite() =>
+      _asking(tokens.operator, (api) => api.invite(), (0, null));
 
-  /// How many libraries the server holds, which is what decides between making
-  /// the first device and adding one. Null when it is not up or says no, and
-  /// the caller keeps what it knew.
-  ///
-  /// Not asked at all of the window's own server without a certificate: over
-  /// plain HTTP the route is not served, and every poll would send the operator
-  /// token in the clear to be told 404.
-  Future<int?> pairingState() async {
-    if (!system && fingerprint == null) return null;
-    return _asking(tokens.operator, (api) async {
-      final body = await api.getJson('/operator/pairing');
-      return (body?['libraries'] as num?)?.toInt();
-    }, null);
-  }
+  /// Cancels every server code not spent yet.
+  Future<String?> cancelInvites() => _asking(
+    tokens.operator,
+    (api) => api.cancelInvites(),
+    'could not reach the server',
+  );
 
   /// Renames a device. True when the server took it.
   ///
@@ -428,16 +422,6 @@ class SyncServer {
     (api) => api.remove(deviceId),
     'could not reach the server',
   );
-
-  /// Enrols another device and hands back its token.
-  ///
-  /// The code this produces carries somewhere to sync and something to
-  /// authenticate with, and no key — the server has never held one. That is
-  /// enough for a device that already holds this library's key and is being
-  /// let back in, and not enough for one that has never seen it. The dialog
-  /// says which.
-  Future<FirstDevice?> enrol(String label) =>
-      _asking(tokens.operator, (api) => api.enrol(label), null);
 }
 
 /// Gives the web page a new password, and restarts the server so it answers to
@@ -602,46 +586,4 @@ int dirSize(String dir) {
     }
   }
   return total;
-}
-
-/// Issues a first device by running the server binary's own `first-device`.
-///
-/// The server steps aside while it does. That command writes the account into
-/// the very database the server has open, and rather than reason about two
-/// writers on one SQLite file, this stops the child, runs the command that
-/// already exists, and puts the server back if it was up.
-Future<FirstDevice> runFirstDevice(SyncServer server) async {
-  final binary = server.exe;
-  if (binary == null) {
-    throw Exception('No summareader-sync binary to create a device with.');
-  }
-
-  final wasRunning = await server.running;
-  await server.stop();
-  try {
-    // `first-device` and not the `pair` alias it still answers to: the alias
-    // prints a deprecation note, PocketBase points cobra's writers at stdout,
-    // and so the note lands in front of the JSON and nothing here can parse
-    // it. That was this button reporting "pairing produced no token".
-    //
-    // --json, because the human-readable form prints a wall of migration
-    // output around the token and this needs the token itself.
-    final result = await Process.run(binary, [
-      'first-device',
-      '--dir=${server.dir}',
-      '--json',
-    ]);
-    if (result.exitCode != 0) {
-      throw Exception('first-device: ${(result.stderr as String).trim()}');
-    }
-    try {
-      return FirstDevice.fromJson(
-        jsonDecode((result.stdout as String).trim()) as Map<String, dynamic>,
-      );
-    } on FormatException {
-      throw Exception('pairing produced no token');
-    }
-  } finally {
-    if (wasRunning) await server.start();
-  }
 }

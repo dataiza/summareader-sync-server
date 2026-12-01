@@ -8,6 +8,7 @@ import 'package:http/http.dart' as http;
 class PairedDevice {
   const PairedDevice({
     required this.id,
+    this.account = '',
     this.label = '',
     this.revoked = false,
     this.lastSeen = '',
@@ -17,6 +18,7 @@ class PairedDevice {
 
   factory PairedDevice.fromJson(Map<String, dynamic> json) => PairedDevice(
     id: json['id'] as String? ?? '',
+    account: json['account'] as String? ?? '',
     label: json['label'] as String? ?? '',
     revoked: json['revoked'] as bool? ?? false,
     lastSeen: json['last_seen'] as String? ?? '',
@@ -25,6 +27,9 @@ class PairedDevice {
   );
 
   final String id;
+
+  /// The library it syncs, by the server's id for it.
+  final String account;
   final String label;
   final bool revoked;
   final String lastSeen;
@@ -43,24 +48,38 @@ class PairedDevice {
   final int entries;
 }
 
-/// What `first-device --json` prints: an account, a device, and the one token
-/// that device will ever be shown.
-class FirstDevice {
-  const FirstDevice({
-    required this.accountId,
-    required this.deviceId,
-    required this.token,
+/// One library on the server, as `/operator/devices` lists them, in the order
+/// they were made. [label] is the app's name for it, empty until the app sends
+/// one and always empty from `/overview`. [devices] counts every row, an unused
+/// code included; the screens count the paired ones from the device list.
+class ServerLibrary {
+  const ServerLibrary({
+    required this.id,
+    this.label = '',
+    this.devices = 0,
+    this.entries = 0,
+    this.bytes = 0,
   });
 
-  factory FirstDevice.fromJson(Map<String, dynamic> json) => FirstDevice(
-    accountId: json['account_id'] as String? ?? '',
-    deviceId: json['device_id'] as String? ?? '',
-    token: json['token'] as String? ?? '',
+  factory ServerLibrary.fromJson(Map<String, dynamic> json) => ServerLibrary(
+    id: json['id'] as String? ?? '',
+    label: json['label'] as String? ?? '',
+    devices: (json['devices'] as num?)?.toInt() ?? 0,
+    entries: (json['entries'] as num?)?.toInt() ?? 0,
+    bytes: (json['bytes'] as num?)?.toInt() ?? 0,
   );
 
-  final String accountId;
-  final String deviceId;
-  final String token;
+  /// The libraries in an answer from `/overview` or `/operator/devices`.
+  static List<ServerLibrary> listIn(Map<String, dynamic> body) => [
+    for (final row in body['libraries'] as List? ?? const [])
+      if (row is Map<String, dynamic>) ServerLibrary.fromJson(row),
+  ];
+
+  final String id;
+  final String label;
+  final int devices;
+  final int entries;
+  final int bytes;
 }
 
 /// One line of `GET /operator/config`. A token's [value] is always null and
@@ -166,13 +185,22 @@ class ServerApi {
   Future<String?> remove(String device) =>
       _operate('/operator/remove', {'device': device});
 
-  /// Enrols another device and hands back its token.
-  Future<FirstDevice?> enrol(String label) async {
-    final (status, body) = await send('POST', '/operator/enroll', {
-      'label': label,
-    });
-    return status == 200 && body != null ? FirstDevice.fromJson(body) : null;
-  }
+  /// A one-time server code for *Add this server to a device*: `code`,
+  /// `expires_at`, and the server's own `payload` for it. Card 1199.
+  Future<(int, Map<String, dynamic>?)> invite() =>
+      send('POST', '/operator/invites');
+
+  /// Cancels every server code not spent yet: the server codes' half of
+  /// *Cancel unused codes*.
+  ///
+  /// A 404 is a server that does not serve the route, over plain http or from
+  /// before card 1199, and so has no codes to cancel.
+  Future<String?> cancelInvites() => _operate(
+    '/operator/invites',
+    const {},
+    method: 'DELETE',
+    fine: const {200, 404},
+  );
 
   /// The server's settings and which layer decided each, or null when it
   /// cannot be read. [onUnauthorized] is for a caller that is not the one the
@@ -202,9 +230,14 @@ class ServerApi {
     return ('the server refused that ($status)', null);
   }
 
-  Future<String?> _operate(String path, Map<String, String> body) async {
-    final (status, json) = await send('POST', path, body);
-    if (status == 200) return null;
+  Future<String?> _operate(
+    String path,
+    Map<String, String> body, {
+    String method = 'POST',
+    Set<int> fine = const {200},
+  }) async {
+    final (status, json) = await send(method, path, body);
+    if (fine.contains(status)) return null;
     if (status == 0) return 'could not reach the server';
     final message = json?['error'];
     if (message is String && message.isNotEmpty) return message;

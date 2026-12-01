@@ -185,22 +185,36 @@ var rateLimitError = map[string]string{
 //
 // ponytail: forgotten on restart, which hands a token that can restart the
 // server a fresh allowance — and a token cannot. A table, if that changes.
+//
+// Keys nobody has used for a whole window are dropped, at most once a window,
+// so a stream of fresh addresses cannot grow the map without end: it holds
+// what the last two windows saw, and no more.
 type rateLimit struct {
 	mu     sync.Mutex
 	max    int
 	window time.Duration
 	seen   map[string][]time.Time
 	now    func() time.Time
+	pruned time.Time
 }
 
 func newRateLimit(max int, window time.Duration) *rateLimit {
 	return &rateLimit{max: max, window: window, seen: map[string][]time.Time{}, now: time.Now}
 }
 
+// allow takes one of key's slots, or answers false when none is left.
 func (r *rateLimit) allow(key string) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	now := r.now()
+	if now.Sub(r.pruned) >= r.window {
+		r.pruned = now
+		for k, times := range r.seen {
+			if len(times) == 0 || now.Sub(times[len(times)-1]) >= r.window {
+				delete(r.seen, k)
+			}
+		}
+	}
 	kept := r.seen[key][:0]
 	for _, at := range r.seen[key] {
 		if now.Sub(at) < r.window {
@@ -213,4 +227,17 @@ func (r *rateLimit) allow(key string) bool {
 	}
 	r.seen[key] = append(kept, now)
 	return true
+}
+
+// forget gives back the slot allow last took for key: the server codes count
+// only the tries that failed, but take the slot before looking, so parallel
+// guesses cannot all pass the check before any of them is counted.
+func (r *rateLimit) forget(key string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if times := r.seen[key]; len(times) > 1 {
+		r.seen[key] = times[:len(times)-1]
+	} else {
+		delete(r.seen, key)
+	}
 }

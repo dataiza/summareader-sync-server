@@ -73,30 +73,6 @@ type Device struct {
 	EnrolledBy string `json:"enrolled_by,omitempty"`
 }
 
-// createAccountFor is createAccount for a request: with no caller it makes
-// the server's first account and refuses (ErrNoAccount) once one exists.
-//
-// Counted and created in one transaction, so two strangers reaching an empty
-// server at once make one account, not two.
-func createAccountFor(app core.App, callerAccount, deviceLabel string) (*Device, error) {
-	var device *Device
-	err := app.RunInTransaction(func(tx core.App) error {
-		if callerAccount == "" {
-			n, err := tx.CountRecords(collAccounts)
-			if err != nil {
-				return err
-			}
-			if n > 0 {
-				return ErrNoAccount
-			}
-		}
-		var err error
-		device, err = createAccount(tx, "", deviceLabel)
-		return err
-	})
-	return device, err
-}
-
 // createAccount makes an account and its first device.
 //
 // This is the bootstrap that has to happen outside the app, because until a

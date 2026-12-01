@@ -8,7 +8,9 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"sort"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/pocketbase/pocketbase/core"
@@ -807,34 +809,14 @@ func accountCount(t *testing.T, app core.App) int {
 	return int(n)
 }
 
-func TestCreateAccountOnAnEmptyServerNeedsNoToken(t *testing.T) {
-	app := emptyTestApp(t)
-	rec := callCreateAccount(t, app, "")
-	if rec.Code != http.StatusOK {
-		t.Fatalf("status %d: %s", rec.Code, rec.Body)
-	}
-	var d Device
-	if err := json.Unmarshal(rec.Body.Bytes(), &d); err != nil {
-		t.Fatal(err)
-	}
-	account, _, err := accountForToken(app, d.Token)
-	if err != nil || account != d.AccountID {
-		t.Fatalf("token resolves to %q, %v; want %q", account, err, d.AccountID)
-	}
-	record, err := app.FindRecordById(collAccounts, account)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := record.GetString("label"); got != "" {
-		t.Fatalf("account label = %q, want empty", got)
-	}
-}
-
-func TestCreateAccountRefusesStrangersOnceAnAccountExists(t *testing.T) {
+// Card 1199: no bearer is a stranger, who needs a server code; a bearer that
+// does not resolve is a device the server does not know.
+func TestCreateAccountRefusesStrangers(t *testing.T) {
+	freshFailures(t)
 	app, _ := newTestApp(t)
-	for _, token := range []string{"", "garbage"} {
-		if rec := callCreateAccount(t, app, token); rec.Code != http.StatusUnauthorized {
-			t.Fatalf("token %q: status %d, want 401", token, rec.Code)
+	for token, want := range map[string]int{"": http.StatusForbidden, "garbage": http.StatusUnauthorized} {
+		if rec := callCreateAccount(t, app, token); rec.Code != want {
+			t.Fatalf("token %q: status %d, want %d", token, rec.Code, want)
 		}
 	}
 	if n := accountCount(t, app); n != 1 {
@@ -885,15 +867,137 @@ func TestCreateAccountRefusesARevokedToken(t *testing.T) {
 	}
 }
 
-func TestTwoStrangersOnAnEmptyServerMakeOneAccount(t *testing.T) {
+func TestOneCodeSpentTwiceAtOnceMakesOneLibrary(t *testing.T) {
+	freshFailures(t)
 	app := emptyTestApp(t)
-	if rec := callCreateAccount(t, app, ""); rec.Code != http.StatusOK {
-		t.Fatalf("first: status %d", rec.Code)
+	t.Setenv("SUMMAREADER_OPERATOR_TOKEN", "op")
+	code := issueInvite(t, app).Code
+	var wg sync.WaitGroup
+	codes := make([]int, 2)
+	for i := range codes {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			rec, err := spendCode(app, fromLAN, `{"invite":"`+code+`"}`)
+			if err != nil {
+				t.Errorf("no response written: %v", err)
+				return
+			}
+			codes[i] = rec.Code
+		}()
 	}
-	if rec := callCreateAccount(t, app, ""); rec.Code != http.StatusUnauthorized {
-		t.Fatalf("second: status %d, want 401", rec.Code)
+	wg.Wait()
+	sort.Ints(codes)
+	if codes[0] != http.StatusOK || codes[1] != http.StatusForbidden {
+		t.Fatalf("answers were %v, want one 200 and one 403", codes)
 	}
 	if n := accountCount(t, app); n != 1 {
 		t.Fatalf("%d accounts, want 1", n)
+	}
+}
+
+func postAs(t *testing.T, app core.App, handler func(*core.RequestEvent) error,
+	path, token, body string) *httptest.ResponseRecorder {
+	t.Helper()
+	request := httptest.NewRequest(http.MethodPost, path, strings.NewReader(body))
+	request.Header.Set("Content-Type", "application/json")
+	if token != "" {
+		request.Header.Set("Authorization", "Bearer "+token)
+	}
+	recorder := httptest.NewRecorder()
+	event := &core.RequestEvent{App: app}
+	event.Request, event.Response = request, recorder
+	if err := handler(event); err != nil {
+		t.Fatalf("no response written: %v", err)
+	}
+	return recorder
+}
+
+func libraryLabel(t *testing.T, app core.App, account string) string {
+	t.Helper()
+	record, err := app.FindRecordById(collAccounts, account)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return record.GetString("label")
+}
+
+// Card 1197: the app names the library it makes, and the device keeps its
+// own name in `label`.
+func TestCreateAccountTakesTheLibrarysName(t *testing.T) {
+	app, _ := newTestApp(t)
+	a, err := createAccount(app, "", "Desktop")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := postAs(t, app, handleCreateAccount, "/accounts", a.Token,
+		`{"library":"  Work  ","label":" Laptop "}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status %d: %s", rec.Code, rec.Body)
+	}
+	var d Device
+	if err := json.Unmarshal(rec.Body.Bytes(), &d); err != nil {
+		t.Fatal(err)
+	}
+	if got := libraryLabel(t, app, d.AccountID); got != "Work" {
+		t.Fatalf("library = %q, want Work", got)
+	}
+	if d.Label != "Laptop" {
+		t.Fatalf("device = %q, want Laptop", d.Label)
+	}
+}
+
+// A name past the column's limit is refused, not a 500.
+func TestCreateAccountRefusesALongName(t *testing.T) {
+	app, _ := newTestApp(t)
+	a, err := createAccount(app, "", "Desktop")
+	if err != nil {
+		t.Fatal(err)
+	}
+	long := strings.Repeat("x", 201)
+	for _, body := range []string{`{"library":"` + long + `"}`, `{"label":"` + long + `"}`} {
+		if rec := postAs(t, app, handleCreateAccount, "/accounts", a.Token, body); rec.Code != http.StatusBadRequest {
+			t.Fatalf("status %d, want 400", rec.Code)
+		}
+	}
+	if n := accountCount(t, app); n != 2 {
+		t.Fatalf("%d accounts, want 2", n)
+	}
+}
+
+// A device renames its own library and no other; an empty name clears it.
+func TestADeviceRenamesOnlyItsOwnLibrary(t *testing.T) {
+	app, _ := newTestApp(t)
+	mine, err := createAccount(app, "Old", "Desktop")
+	if err != nil {
+		t.Fatal(err)
+	}
+	theirs, err := createAccount(app, "Theirs", "Phone")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := postAs(t, app, handleRenameLibrary, "/library", mine.Token, `{"label":" Home "}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status %d: %s", rec.Code, rec.Body)
+	}
+	if got := libraryLabel(t, app, mine.AccountID); got != "Home" {
+		t.Fatalf("library = %q, want Home", got)
+	}
+	if got := libraryLabel(t, app, theirs.AccountID); got != "Theirs" {
+		t.Fatalf("the other library became %q", got)
+	}
+
+	long := `{"label":"` + strings.Repeat("x", 201) + `"}`
+	if rec := postAs(t, app, handleRenameLibrary, "/library", mine.Token, long); rec.Code != http.StatusBadRequest {
+		t.Fatalf("long name: status %d, want 400", rec.Code)
+	}
+	if rec := postAs(t, app, handleRenameLibrary, "/library", "", `{"label":"X"}`); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("no token: status %d, want 401", rec.Code)
+	}
+	if rec := postAs(t, app, handleRenameLibrary, "/library", mine.Token, `{"label":""}`); rec.Code != http.StatusOK {
+		t.Fatalf("clearing: status %d", rec.Code)
+	}
+	if got := libraryLabel(t, app, mine.AccountID); got != "" {
+		t.Fatalf("library = %q after clearing, want empty", got)
 	}
 }
