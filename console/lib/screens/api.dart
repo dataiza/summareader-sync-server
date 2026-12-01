@@ -192,8 +192,15 @@ class ServerApi {
 
   /// Cancels every server code not spent yet: the server codes' half of
   /// *Cancel unused codes*.
-  Future<String?> cancelInvites() =>
-      _operate('/operator/invites', const {}, method: 'DELETE');
+  ///
+  /// A 404 is a server that does not serve the route, over plain http or from
+  /// before card 1199, and so has no codes to cancel.
+  Future<String?> cancelInvites() => _operate(
+    '/operator/invites',
+    const {},
+    method: 'DELETE',
+    fine: const {200, 404},
+  );
 
   /// The server's settings and which layer decided each, or null when it
   /// cannot be read. [onUnauthorized] is for a caller that is not the one the
@@ -227,9 +234,10 @@ class ServerApi {
     String path,
     Map<String, String> body, {
     String method = 'POST',
+    Set<int> fine = const {200},
   }) async {
     final (status, json) = await send(method, path, body);
-    if (status == 200) return null;
+    if (fine.contains(status)) return null;
     if (status == 0) return 'could not reach the server';
     final message = json?['error'];
     if (message is String && message.isNotEmpty) return message;

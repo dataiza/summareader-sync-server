@@ -1192,24 +1192,19 @@ func handleCreateAccount(e *core.RequestEvent) error {
 	if operatorWipeNow().Running {
 		return wipeInProgress(e)
 	}
-	stranger := e.Request.Header.Get("Authorization") == ""
-	if stranger && inviteFailures.spent(e.RealIP()) {
-		return e.JSON(http.StatusTooManyRequests, map[string]string{
-			"error": "too many wrong codes from this address — try again in ten minutes",
-		})
-	}
-	if !stranger {
-		account, _, err := authenticate(e)
-		if err != nil {
-			return authFailed(e, err)
-		}
-		if !enrolLimit.allow(account) {
-			return e.JSON(http.StatusTooManyRequests, rateLimitError)
-		}
-	}
-
 	var body createAccountRequest
 	_ = e.BindBody(&body)
+	if e.Request.Header.Get("Authorization") == "" {
+		return spendInviteFor(e, body)
+	}
+	account, _, err := authenticate(e)
+	if err != nil {
+		return authFailed(e, err)
+	}
+	if !enrolLimit.allow(account) {
+		return e.JSON(http.StatusTooManyRequests, rateLimitError)
+	}
+
 	label, okLabel := trimLabel(body.Label)
 	library, okLibrary := trimLabel(body.Library)
 	if !okLabel || !okLibrary {
@@ -1221,16 +1216,39 @@ func handleCreateAccount(e *core.RequestEvent) error {
 		label = "A new device"
 	}
 
-	var device *Device
-	var err error
-	if stranger {
-		device, err = spendInvite(e.App, body.Invite, library, label)
-		if errors.Is(err, errNoInvite) {
-			inviteFailures.allow(e.RealIP())
-			return e.JSON(http.StatusForbidden, codeRequired)
-		}
-	} else {
-		device, err = createAccount(e.App, library, label)
+	device, err := createAccount(e.App, library, label)
+	if err != nil {
+		return e.JSON(http.StatusInternalServerError, map[string]string{
+			"error": "could not create the account",
+		})
+	}
+	return e.JSON(http.StatusOK, device)
+}
+
+// spendInviteFor is POST /accounts with no token: a stranger with a server
+// code. Card 1199.
+//
+// A request with no code at all is refused without being counted: it is not
+// a guess, and an older app asking once per start behind a shared address
+// would otherwise use up the budget of a device holding a real code. A code
+// takes a slot before it is looked up, and gets it back when it was good.
+func spendInviteFor(e *core.RequestEvent, body createAccountRequest) error {
+	if strings.TrimSpace(body.Invite) == "" {
+		return e.JSON(http.StatusForbidden, codeRequired)
+	}
+	sender := inviteSender(e.RealIP())
+	if !inviteFailures.allow(sender) {
+		return e.JSON(http.StatusTooManyRequests, map[string]string{
+			"error": "too many wrong codes from this address — try again in ten minutes",
+		})
+	}
+	device, err := spendInvite(e.App, body.Invite, body.Library, body.Label)
+	if errors.Is(err, errNoInvite) {
+		return e.JSON(http.StatusForbidden, codeRequired)
+	}
+	inviteFailures.forget(sender)
+	if errors.Is(err, errLabelTooLong) {
+		return e.JSON(http.StatusBadRequest, map[string]string{"error": err.Error()})
 	}
 	if err != nil {
 		return e.JSON(http.StatusInternalServerError, map[string]string{
@@ -1504,6 +1522,9 @@ func trimLabel(raw string) (string, bool) {
 // token renames the library it syncs and nothing else. An empty name clears
 // it, and the screens fall back to numbering it.
 func handleRenameLibrary(e *core.RequestEvent) error {
+	if operatorWipeNow().Running {
+		return wipeInProgress(e)
+	}
 	accountID, _, err := authenticate(e)
 	if err != nil {
 		return authFailed(e, err)

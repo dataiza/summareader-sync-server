@@ -1228,6 +1228,7 @@ void _serverIssuedCode() {
         {'id': 'u1', 'label': 'A new device'},
         {'id': 'u2', 'label': 'A new device'},
       ];
+      var invites = 0;
       Future<void>? hold;
       final removed = <Object?>[];
       final server = _UpServer(
@@ -1238,7 +1239,10 @@ void _serverIssuedCode() {
           // operator's route, which names the libraries (card 1197).
           if (path == '/operator/devices') {
             await hold;
-            return http.Response(jsonEncode({'devices': devices}), 200);
+            return http.Response(
+              jsonEncode({'devices': devices, 'invites': invites}),
+              200,
+            );
           }
           if (path == '/operator/remove') {
             removed.add((jsonDecode(request.body) as Map)['device']);
@@ -1280,6 +1284,7 @@ void _serverIssuedCode() {
         {'id': 'u1', 'label': 'Phone', 'last_seen': '2026-11-30T10:00:00Z'},
         {'id': 'u2', 'label': 'A new device'},
       ];
+      invites = 1;
       final held = Completer<void>();
       hold = held.future;
       view().onCancelUnused!();
@@ -1291,6 +1296,13 @@ void _serverIssuedCode() {
 
       // The server codes too, and once. Card 1199.
       expect(removed, ['u2', 'server codes']);
+
+      // With none left to cancel, the route is not asked at all.
+      invites = 0;
+      view().onCancelUnused!();
+      await tester.pump();
+      await tester.pump();
+      expect(removed.where((r) => r == 'server codes'), hasLength(1));
     });
   });
 }

@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"net"
 	"net/http"
 	"strings"
 	"time"
@@ -46,6 +47,19 @@ var inviteFailures = newRateLimit(10, 10*time.Minute)
 var codeRequired = map[string]string{"error": "code_required"}
 
 var errNoInvite = errors.New("no such code")
+
+// A name past the column's limit, found once the code is known to be good.
+var errLabelTooLong = errors.New("that label is too long")
+
+// inviteSender is who the failures are counted against: the address, or on
+// IPv6 its /64, which one household or one host is commonly handed whole.
+func inviteSender(ip string) string {
+	parsed := net.ParseIP(ip)
+	if parsed == nil || parsed.To4() != nil {
+		return ip
+	}
+	return parsed.Mask(net.CIDRMask(64, 128)).String()
+}
 
 func ensureInvites(app core.App) error {
 	if _, err := app.FindCollectionByNameOrId(collInvites); err == nil {
@@ -115,6 +129,9 @@ func handleIssueInvite(e *core.RequestEvent) error {
 	if ok, err := operatorOK(e); !ok {
 		return err
 	}
+	if operatorWipeNow().Running {
+		return wipeInProgress(e)
+	}
 	fingerprint, err := pairingFingerprint(e)
 	if err != nil {
 		return e.JSON(http.StatusInternalServerError, map[string]string{"error": "unavailable"})
@@ -165,13 +182,15 @@ func handleCancelInvites(e *core.RequestEvent) error {
 }
 
 // spendInvite makes the library a code was issued for, and its first device,
-// and marks the code used, in one transaction.
+// and marks the code used, in one transaction. The names are checked only once
+// the code is known to be good, so every stranger with a bad code is told the
+// same thing whatever else they sent.
 //
 // Every live code's hash is compared in constant time, rather than the one
 // asked for looked up by an index, so how long a refusal takes says nothing
 // about how close a guess was. ponytail: a scan of the unspent codes; there
 // are a handful at most, and the sweep keeps it so.
-func spendInvite(app core.App, raw, library, label string) (*Device, error) {
+func spendInvite(app core.App, raw, rawLibrary, rawLabel string) (*Device, error) {
 	want := []byte(inviteHash(normalInvite(raw)))
 	var device *Device
 	err := app.RunInTransaction(func(tx core.App) error {
@@ -195,6 +214,14 @@ func spendInvite(app core.App, raw, library, label string) (*Device, error) {
 		}
 		if id == "" {
 			return errNoInvite
+		}
+		library, okLibrary := trimLabel(rawLibrary)
+		label, okLabel := trimLabel(rawLabel)
+		if !okLibrary || !okLabel {
+			return errLabelTooLong
+		}
+		if label == "" {
+			label = "A new device"
 		}
 		// Only where it is still unspent, so two devices spending one code at
 		// once make one library between them.

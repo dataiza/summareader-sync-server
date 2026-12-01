@@ -878,7 +878,12 @@ func TestOneCodeSpentTwiceAtOnceMakesOneLibrary(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			codes[i] = spend(t, app, fromLAN, `{"invite":"`+code+`"}`).Code
+			rec, err := spendCode(app, fromLAN, `{"invite":"`+code+`"}`)
+			if err != nil {
+				t.Errorf("no response written: %v", err)
+				return
+			}
+			codes[i] = rec.Code
 		}()
 	}
 	wg.Wait()

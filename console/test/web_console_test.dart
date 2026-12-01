@@ -482,6 +482,22 @@ void main() {
 
   // Card 1199: unspent server codes are counted on a line of their own, and
   // Cancel unused codes cancels them with the unused device tokens.
+  // Review fix: with none to cancel, nothing is asked, so a server that does
+  // not serve the route does not fail every Cancel unused codes.
+  testWidgets('no unspent server codes, no DELETE', (tester) async {
+    final server = _Server()
+      ..devices = [
+        {'id': 'u1', 'label': 'A new device'},
+      ];
+    await _open(tester, server: server);
+    await _login(tester, 'good');
+    await tester.tap(find.text('Cancel unused codes'));
+    await tester.pump();
+    await tester.pump();
+    expect(server.cancelledInvites, 0);
+    expect(find.textContaining('refused'), findsNothing);
+  });
+
   testWidgets('unspent server codes are counted and cancelled', (tester) async {
     final server = _Server()..invites = 3;
     await _open(tester, server: server);

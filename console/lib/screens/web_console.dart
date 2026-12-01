@@ -260,8 +260,11 @@ class _WebConsoleState extends State<WebConsole> with WidgetsBindingObserver {
           final error = await api.remove(row.id);
           failed ??= error;
         }
-        final error = await api.cancelInvites();
-        failed ??= error;
+        // Asked only when there is one to cancel.
+        if ((body['invites'] as num? ?? 0) > 0) {
+          final error = await api.cancelInvites();
+          failed ??= error;
+        }
       }
     } finally {
       _cancelling = false;

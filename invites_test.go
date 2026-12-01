@@ -4,9 +4,11 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -28,16 +30,23 @@ func issueInvite(t *testing.T, app core.App) inviteResponse {
 	return answer
 }
 
-// spend posts /accounts with no bearer, from the given address.
-func spend(t *testing.T, app core.App, from, body string) *httptest.ResponseRecorder {
-	t.Helper()
+// spendCode posts /accounts with no bearer, from the given address. Safe from
+// any goroutine: it reports instead of failing the test.
+func spendCode(app core.App, from, body string) (*httptest.ResponseRecorder, error) {
 	request := httptest.NewRequest(http.MethodPost, "/accounts", strings.NewReader(body))
 	request.Header.Set("Content-Type", "application/json")
 	request.RemoteAddr = from
 	recorder := httptest.NewRecorder()
 	event := &core.RequestEvent{App: app}
 	event.Request, event.Response = request, recorder
-	if err := handleCreateAccount(event); err != nil {
+	return recorder, handleCreateAccount(event)
+}
+
+// spend is spendCode for the test's own goroutine.
+func spend(t *testing.T, app core.App, from, body string) *httptest.ResponseRecorder {
+	t.Helper()
+	recorder, err := spendCode(app, from, body)
+	if err != nil {
 		t.Fatalf("no response written: %v", err)
 	}
 	return recorder
@@ -323,5 +332,136 @@ func TestTheOperatorWipeClearsTheInvites(t *testing.T) {
 	}
 	if n, _ := countInvites(app); n != 0 {
 		t.Fatalf("%d codes survived the wipe", n)
+	}
+}
+
+// Review fix 1: an address heard from once and not again is forgotten once
+// its window has passed, so fresh source addresses cannot grow the map.
+func TestTheFailureCountForgetsQuietAddresses(t *testing.T) {
+	limit := newRateLimit(10, 10*time.Minute)
+	start := time.Now()
+	limit.now = func() time.Time { return start }
+	for i := 0; i < 500; i++ {
+		limit.allow(fmt.Sprintf("192.0.2.%d", i))
+	}
+	limit.now = func() time.Time { return start.Add(10 * time.Minute) }
+	limit.allow("198.51.100.1")
+	if n := len(limit.seen); n != 1 {
+		t.Fatalf("%d addresses remembered after the window, want 1", n)
+	}
+	limit.forget("198.51.100.1")
+	if n := len(limit.seen); n != 0 {
+		t.Fatalf("%d addresses remembered after a refund, want 0", n)
+	}
+}
+
+// Review fix 1: on IPv6 a whole /64 is one sender, and shares one budget.
+func TestOneIPv6PrefixSharesABudget(t *testing.T) {
+	freshFailures(t)
+	app := emptyTestApp(t)
+	t.Setenv("SUMMAREADER_OPERATOR_TOKEN", "op")
+	for i := 1; i <= 10; i++ {
+		from := fmt.Sprintf("[2001:db8::%d]:4000", i)
+		if rec := spend(t, app, from, `{"invite":"ZZZZZZZZ"}`); rec.Code != http.StatusForbidden {
+			t.Fatalf("try %d: status %d, want 403", i, rec.Code)
+		}
+	}
+	good := issueInvite(t, app).Code
+	if rec := spend(t, app, "[2001:db8::ffff]:4000", `{"invite":"`+good+`"}`); rec.Code != http.StatusTooManyRequests {
+		t.Fatalf("same /64: status %d, want 429", rec.Code)
+	}
+	if rec := spend(t, app, "[2001:db8:0:1::1]:4000", `{"invite":"`+good+`"}`); rec.Code != http.StatusOK {
+		t.Fatalf("another /64: status %d, want 200", rec.Code)
+	}
+}
+
+// Review fix 2: the slot is taken before the lookup, so parallel guesses
+// cannot all slip past the check before any of them is counted.
+func TestParallelWrongCodesReachTheLookupTenTimes(t *testing.T) {
+	freshFailures(t)
+	app := emptyTestApp(t)
+	var wg sync.WaitGroup
+	codes := make([]int, 20)
+	for i := range codes {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			rec, err := spendCode(app, fromLAN, `{"invite":"ZZZZZZZZ"}`)
+			if err != nil {
+				t.Errorf("no response written: %v", err)
+				return
+			}
+			codes[i] = rec.Code
+		}()
+	}
+	wg.Wait()
+	count := map[int]int{}
+	for _, code := range codes {
+		count[code]++
+	}
+	if count[http.StatusForbidden] != 10 || count[http.StatusTooManyRequests] != 10 {
+		t.Fatalf("answers were %v, want ten 403 and ten 429", count)
+	}
+}
+
+// Review fix 3: a request with no code at all is not a guess, so an older
+// app asking without one cannot use up the budget of a device that has one.
+func TestARequestWithoutACodeIsNotCounted(t *testing.T) {
+	freshFailures(t)
+	app := emptyTestApp(t)
+	t.Setenv("SUMMAREADER_OPERATOR_TOKEN", "op")
+	for i := 0; i < 20; i++ {
+		if rec := spend(t, app, fromLAN, `{"label":"Phone"}`); rec.Code != http.StatusForbidden {
+			t.Fatalf("try %d: status %d, want 403", i+1, rec.Code)
+		}
+	}
+	good := issueInvite(t, app).Code
+	if rec := spend(t, app, fromLAN, `{"invite":"`+good+`"}`); rec.Code != http.StatusOK {
+		t.Fatalf("a real code: status %d, want 200", rec.Code)
+	}
+}
+
+// Review fix 6: a stranger is asked for the code before anything else, so a
+// long name with a wrong code is the same 403; with a right code it is the
+// 400 it deserves, and the code is still good afterwards.
+func TestAStrangerIsAskedForTheCodeFirst(t *testing.T) {
+	freshFailures(t)
+	app := emptyTestApp(t)
+	t.Setenv("SUMMAREADER_OPERATOR_TOKEN", "op")
+	long := strings.Repeat("x", 201)
+	if rec := spend(t, app, fromLAN, `{"invite":"ZZZZZZZZ","library":"`+long+`"}`); rec.Code != http.StatusForbidden {
+		t.Fatalf("wrong code, long name: status %d, want 403", rec.Code)
+	}
+	good := issueInvite(t, app).Code
+	if rec := spend(t, app, fromLAN, `{"invite":"`+good+`","label":"`+long+`"}`); rec.Code != http.StatusBadRequest {
+		t.Fatalf("right code, long name: status %d, want 400", rec.Code)
+	}
+	if rec := spend(t, app, fromLAN, `{"invite":"`+good+`","label":"Phone"}`); rec.Code != http.StatusOK {
+		t.Fatalf("the code after the 400: status %d, want 200", rec.Code)
+	}
+}
+
+// Review fixes 4 and 8: nothing new is made while the page empties the server.
+func TestNoCodeOrLibraryNameDuringTheOperatorWipe(t *testing.T) {
+	app := emptyTestApp(t)
+	t.Setenv("SUMMAREADER_OPERATOR_TOKEN", "op")
+	device, err := createAccount(app, "", "Desktop")
+	if err != nil {
+		t.Fatal(err)
+	}
+	operatorWipeMu.Lock()
+	operatorWipe.Running = true
+	operatorWipeMu.Unlock()
+	t.Cleanup(func() {
+		operatorWipeMu.Lock()
+		operatorWipe.Running = false
+		operatorWipeMu.Unlock()
+	})
+	recorder, err := callPairing(t, app, handleIssueInvite, http.MethodPost, "h", "op", "")
+	if err != nil || recorder.Code != http.StatusServiceUnavailable {
+		t.Fatalf("invite during the wipe: %v %d, want 503", err, recorder.Code)
+	}
+	if rec := postAs(t, app, handleRenameLibrary, "/library", device.Token, `{"label":"X"}`); rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("rename during the wipe: status %d, want 503", rec.Code)
 	}
 }

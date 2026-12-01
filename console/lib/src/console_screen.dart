@@ -1344,8 +1344,12 @@ class _ConsoleScreenState extends State<ConsoleScreen>
           final error = await _server.remove(device.id);
           failed ??= error;
         }
-        final error = await _server.cancelInvites();
-        failed ??= error;
+        // Asked only when there is one, so a server that does not serve the
+        // route is not reported as failing every time.
+        if ((overview['invites'] as num? ?? 0) > 0) {
+          final error = await _server.cancelInvites();
+          failed ??= error;
+        }
       }
     } finally {
       _cancelling = false;

@@ -42,8 +42,9 @@ versions that spend server codes can start syncing with this server.
 
 Without a code, or with a wrong, used or expired one, `POST /accounts` with no
 token answers 403 `{"error":"code_required"}`, the same on an empty server as
-on a full one. Ten failed codes from one address in ten minutes are answered
-429 until the ten minutes pass. Behind a reverse proxy without trusted proxy
+on a full one. Ten wrong codes from one address (on IPv6, one /64) in ten
+minutes are answered 429 until the ten minutes pass; a request with no code
+at all is refused without being counted. Behind a reverse proxy without trusted proxy
 headers (see [Administration](#administration)) the address is the proxy's,
 so wrong codes from anyone lock everybody out for those ten minutes. A device
 that already syncs with this server makes further libraries with `POST
