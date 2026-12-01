@@ -296,6 +296,29 @@ func installSystem(cmd *cobra.Command, http, exe, copyFrom, passwordOut, config 
 	return nil
 }
 
+// existingDirectoryOK decides whether a system service may take over a
+// directory that was already there before install made it. Only a plain
+// directory: a junction or a link is followed by everything that checks or
+// protects it, so its target would pass the checks and take the
+// permissions, and whoever made it could then swap in a directory of their
+// own. And only one LocalSystem or Administrators own, as owner asks: any
+// other owner could change its permissions back, and could have left
+// anything in it.
+func existingDirectoryOK(dir string, mode fs.FileMode, owner func() (string, bool, error)) error {
+	if mode.Type() != fs.ModeDir {
+		return fmt.Errorf("%s is already there and is not a plain directory; remove it and install again", dir)
+	}
+	name, trusted, err := owner()
+	if err != nil {
+		return err
+	}
+	if !trusted {
+		return fmt.Errorf("%s belongs to %s, not to Administrators; remove it, "+
+			"or make Administrators its owner, and install again", dir, name)
+	}
+	return nil
+}
+
 // waitForRunning is whether the system service runs, asked until it does or
 // the limit passes: a service manager says started before the server is.
 func waitForRunning(limit time.Duration) error {

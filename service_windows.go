@@ -6,7 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/binary"
 	"errors"
-	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -137,16 +137,22 @@ func installSystemService(exe, config, _ string) error {
 // directories there: the config file holds the web page's password, and the
 // service runs as LocalSystem whatever binary it finds.
 //
-// A directory that is already there and owned by anybody else is refused
-// rather than taken over. Its owner could change its permissions back at
-// any time, and could have left anything in it.
+// Made with Mkdir rather than looked for first, so nobody can put one there
+// in between. One that is already there must be a plain directory owned by
+// LocalSystem or Administrators (see existingDirectoryOK), else it is refused
+// rather than taken over.
 func protectDirectory(dir string) error {
-	if _, err := os.Lstat(dir); err == nil {
-		if err := checkOwner(dir); err != nil {
+	if err := os.Mkdir(dir, 0o700); errors.Is(err, fs.ErrExist) {
+		info, err := os.Lstat(dir)
+		if err != nil {
 			return err
 		}
-	}
-	if err := os.MkdirAll(dir, 0o700); err != nil {
+		if err := existingDirectoryOK(dir, info.Mode(), func() (string, bool, error) {
+			return directoryOwner(dir)
+		}); err != nil {
+			return err
+		}
+	} else if err != nil {
 		return err
 	}
 	sd, err := windows.SecurityDescriptorFromString("O:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)")
@@ -167,24 +173,24 @@ func protectDirectory(dir string) error {
 		owner, nil, dacl, nil)
 }
 
-// checkOwner refuses dir unless LocalSystem or Administrators own it.
-func checkOwner(dir string) error {
+// directoryOwner is who owns dir, and whether that is LocalSystem or
+// Administrators.
+func directoryOwner(dir string) (string, bool, error) {
 	sd, err := windows.GetNamedSecurityInfo(dir, windows.SE_FILE_OBJECT, windows.OWNER_SECURITY_INFORMATION)
 	if err != nil {
-		return err
+		return "", false, err
 	}
 	owner, _, err := sd.Owner()
 	if err != nil {
-		return err
+		return "", false, err
 	}
 	for _, trusted := range []windows.WELL_KNOWN_SID_TYPE{windows.WinLocalSystemSid, windows.WinBuiltinAdministratorsSid} {
 		if sid, err := windows.CreateWellKnownSid(trusted); err == nil && owner.Equals(sid) {
-			return nil
+			return "", true, nil
 		}
 	}
 	account, domain, _, _ := owner.LookupAccount("")
-	return fmt.Errorf("%s belongs to %s\\%s, not to Administrators; remove it, "+
-		"or make Administrators its owner, and install again", dir, domain, account)
+	return domain + `\` + account, false, nil
 }
 
 // stopAndWait asks the service to stop and waits until it has, or 30
