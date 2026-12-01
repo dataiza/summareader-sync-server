@@ -31,12 +31,13 @@ String pairingPayload(String serverUrl, String token, {String? fingerprint}) =>
 /// The whole difference between the two questions the pairing button can be
 /// asked.
 ///
-/// With no devices there is no library and one has to be made from here,
-/// because until a device has a token there is nobody to authorise the
-/// request. With devices, the library exists — so what this issues is a token
-/// into *that* library, never a second one, and the code it draws carries no
-/// key because the server has never held one. That makes it the answer for a
-/// device coming back to a library it already has, and not the answer for one
-/// that has never seen it.
-String pairButtonText(int devices) =>
-    devices > 0 ? 'Add a device' : 'Create first device';
+/// With no library there is none to join and one has to be made, because
+/// until a device has a token there is nobody to authorise the request. With
+/// a library, what this issues is a token into *that* library, never a second
+/// one, and the code it draws carries no key because the server has never held
+/// one. That makes it the answer for a device coming back to a library it
+/// already has, and not the answer for one that has never seen it. A library
+/// whose devices were all removed is still a library, so the question is asked
+/// of the server's library count and not of the device list.
+String pairButtonText(int libraries) =>
+    libraries > 0 ? 'Add a device' : 'Create first device';

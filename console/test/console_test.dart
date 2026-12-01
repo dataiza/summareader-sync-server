@@ -1043,6 +1043,28 @@ void _theTwoPages() {
       expect(find.text('Create first device'), findsOneWidget);
     });
 
+    testWidgets('a library with no devices is offered Add a device', (
+      tester,
+    ) async {
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: Scaffold(
+            body: ConsoleView(
+              state: ConsoleState(
+                dir: '/d',
+                addr: '127.0.0.1:8099',
+                running: true,
+                libraries: 1,
+                devices: 0,
+              ),
+            ),
+          ),
+        ),
+      );
+      expect(find.text('Add a device'), findsOneWidget);
+      expect(find.text('Create first device'), findsNothing);
+    });
+
     testWidgets('one press reaches everything that moved', (tester) async {
       // One press, not two. This was a MenuAnchor holding a single item, so
       // reaching the settings meant opening a menu to choose the only thing in

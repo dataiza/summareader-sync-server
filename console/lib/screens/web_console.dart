@@ -62,6 +62,7 @@ class _WebConsoleState extends State<WebConsole> with WidgetsBindingObserver {
   String? _loginError;
 
   String? _fingerprint;
+  int _libraries = 0;
   List<PairedDevice> _paired = const [];
   int _entries = 0;
   int _bytes = 0;
@@ -147,6 +148,7 @@ class _WebConsoleState extends State<WebConsole> with WidgetsBindingObserver {
       _resuming = false;
       _session = session;
       _fingerprint = body['fingerprint'] as String?;
+      _libraries = (body['libraries'] as num?)?.toInt() ?? 0;
       _api = ServerApi(
         widget.client,
         widget.base,
@@ -206,6 +208,9 @@ class _WebConsoleState extends State<WebConsole> with WidgetsBindingObserver {
     final api = _api;
     if (api == null) return;
     final (status, body) = await api.send('GET', '/operator/devices');
+    // The label depends on it and a library can appear or empty out from
+    // another device; kept as it was when the answer is not one.
+    final count = (await api.getJson('/operator/pairing'))?['libraries'];
     // Signed out while it was asked, by this answer's own 401 or otherwise.
     if (!mounted || _api != api) return;
     if (status != 200 || body == null) {
@@ -218,6 +223,7 @@ class _WebConsoleState extends State<WebConsole> with WidgetsBindingObserver {
     }
     setState(() {
       _refreshError = null;
+      if (count is num) _libraries = count.toInt();
       _paired = [
         for (final device in body['devices'] as List? ?? const [])
           if (device is Map<String, dynamic>) PairedDevice.fromJson(device),
@@ -310,6 +316,7 @@ class _WebConsoleState extends State<WebConsole> with WidgetsBindingObserver {
           running: true,
           fingerprint: _fingerprint,
           devices: _paired.length,
+          libraries: _libraries,
           entries: _entries,
           bytes: _bytes,
           statsAt: _statsAt,

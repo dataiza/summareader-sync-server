@@ -32,6 +32,7 @@ class ConsoleState {
     this.managed = false,
     this.system = false,
     this.devices = 0,
+    this.libraries = 0,
     this.entries = 0,
     this.bytes = 0,
     this.statsAt,
@@ -114,6 +115,10 @@ class ConsoleState {
   final bool system;
 
   final int devices;
+
+  /// How many libraries the server holds, which and not [devices] decides
+  /// whether pairing makes the first device or adds one.
+  final int libraries;
   final int entries;
   final int bytes;
 
@@ -214,6 +219,7 @@ class ConsoleState {
     managed: managed,
     system: system,
     devices: devices,
+    libraries: libraries,
     entries: entries,
     bytes: bytes,
     statsAt: statsAt,
@@ -841,7 +847,7 @@ class _ConsoleViewState extends State<ConsoleView> {
                   onTap: state.running ? widget.onDashboard : null,
                 ),
               PillButton(
-                label: pairButtonText(state.devices),
+                label: pairButtonText(state.libraries),
                 icon: Icons.qr_code_2,
                 height: 40,
                 onTap: widget.onPair,

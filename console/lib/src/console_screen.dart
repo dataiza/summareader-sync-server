@@ -386,6 +386,7 @@ class _ConsoleScreenState extends State<ConsoleScreen>
     // which leaves the last list on screen rather than blanking it — the
     // devices did not stop existing because the server stopped.
     final overview = running ? await _server.overview() : null;
+    final libraries = running ? await _server.pairingState() : null;
     final devices = overview == null
         ? null
         : [
@@ -429,10 +430,12 @@ class _ConsoleScreenState extends State<ConsoleScreen>
         running: running,
         managed: _server.managed,
         system: _server.system,
-        devices: metrics != null
+        libraries: libraries ?? _state.libraries,
+        // The list is live and the metric up to a minute old, so the list wins.
+        devices: devices != null
+            ? devices.length
+            : metrics != null
             ? gauge(metrics, 'summareader_server_devices').round()
-            : counted != null
-            ? devices!.length
             : _state.devices,
         entries: metrics != null
             ? gauge(metrics, 'summareader_server_log_entries').round()
@@ -1153,8 +1156,14 @@ class _ConsoleScreenState extends State<ConsoleScreen>
   }
 
   Future<void> _pair() async {
-    if (_server.system) return _pairWithSystem();
-    if (_state.devices > 0) {
+    // Whoever answers decides, as it does for the page: a stopped server or
+    // one with no certificate cannot be asked, and only then is this window
+    // the one that knows the library.
+    if (_server.system ||
+        (await _server.running && _server.fingerprint != null)) {
+      return _pairOnServer();
+    }
+    if (_state.libraries > 0) {
       // A code rather than a curl line to copy. It carries no key — the
       // server has never held one — so the dialog says which case it is for.
       final device = await _server.enrol('A new device');
@@ -1195,9 +1204,9 @@ class _ConsoleScreenState extends State<ConsoleScreen>
     await _refresh();
   }
 
-  /// A code the system service draws, as its web page asks for one: it makes
+  /// A code the server draws, as its web page asks for one: it makes
   /// the library when there is none yet.
-  Future<void> _pairWithSystem() async {
+  Future<void> _pairOnServer() async {
     final (status, body) = await _server.pairing();
     if (!mounted) return;
     String? token;

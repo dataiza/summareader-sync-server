@@ -37,6 +37,10 @@ class _Server {
   /// for an unreachable server.
   int? devicesStatus = 200;
 
+  /// What `GET /operator/pairing` says the server holds; the page labels its
+  /// button from this and not from the device list.
+  int libraries = 1;
+
   (int, Map<String, dynamic>)? pairAnswer;
 
   /// Answers to `GET /operator/wipe`, in turn; the last one repeats.
@@ -58,7 +62,7 @@ class _Server {
     final (status, body) = switch ((request.method, path)) {
       ('GET', '/operator/pairing') => (
         200,
-        <String, dynamic>{'libraries': 1, 'fingerprint': 'ab' * 32},
+        <String, dynamic>{'libraries': libraries, 'fingerprint': 'ab' * 32},
       ),
       ('GET', '/operator/devices') => switch (devicesStatus) {
         null => throw http.ClientException('down'),
@@ -295,6 +299,7 @@ void main() {
     );
     final server = _Server()
       ..devices = []
+      ..libraries = 0
       ..pairAnswer = (
         200,
         {
@@ -328,7 +333,9 @@ void main() {
   });
 
   testWidgets('a 401 while pairing leaves no error behind', (tester) async {
-    final server = _Server()..devices = [];
+    final server = _Server()
+      ..devices = []
+      ..libraries = 0;
     await _open(tester, server: server);
     await _login(tester, 'good');
     server.password = 'changed';
@@ -339,6 +346,24 @@ void main() {
     server.password = 'good';
     await _login(tester, 'good');
     expect(find.text('unauthorized'), findsNothing);
+  });
+
+  testWidgets("the page labels the button from the server's library count", (
+    tester,
+  ) async {
+    final server = _Server()
+      ..devices = []
+      ..libraries = 1;
+    await _open(tester, server: server);
+    await _login(tester, 'good');
+    expect(find.text('Add a device'), findsOneWidget);
+    expect(find.text('Create first device'), findsNothing);
+
+    // Read again on every refresh, not only at sign-in.
+    server.libraries = 0;
+    await tester.pump(const Duration(seconds: 61));
+    await tester.pump();
+    expect(find.text('Create first device'), findsOneWidget);
   });
 
   testWidgets('two libraries: the refusal is shown', (tester) async {

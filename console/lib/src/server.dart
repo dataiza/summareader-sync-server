@@ -369,6 +369,14 @@ class SyncServer {
     (0, null),
   );
 
+  /// How many libraries the server holds, which is what decides between making
+  /// the first device and adding one. Null when it is not up or says no: over
+  /// plain HTTP the route answers 404, and the caller keeps what it knew.
+  Future<int?> pairingState() => _asking(tokens.operator, (api) async {
+    final body = await api.getJson('/operator/pairing');
+    return (body?['libraries'] as num?)?.toInt();
+  }, null);
+
   /// Renames a device. True when the server took it.
   ///
   /// Not silent like the polling reads: somebody pressed a button and is

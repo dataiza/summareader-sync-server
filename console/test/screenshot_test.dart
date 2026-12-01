@@ -51,6 +51,7 @@ void main() {
       addr: '192.168.1.24:8099',
       running: true,
       devices: 3,
+      libraries: 1,
       entries: 1284,
       bytes: 13 * 1024 * 1024,
       serverBinary: '/home/you/.local/bin/summareader-sync',
