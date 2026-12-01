@@ -50,14 +50,13 @@ void main() {
     expect(
       unit,
       contains(
-        'ExecStart=${serveArgv(config.exe, config.addr, config.dir).join(' ')}',
+        'ExecStart='
+        '${serveArgv(config.exe, configPath(config.configDir)).join(' ')}',
       ),
     );
     for (final want in [
       'ExecStart=/home/you/.local/bin/summareader-sync serve '
-          '--http=10.10.20.1:8099 --dir=/home/you/pb_data',
-      'Environment="SUMMAREADER_METRICS_TOKEN=sesame"',
-      'Environment="SUMMAREADER_OPERATOR_TOKEN=open"',
+          '--config=/home/you/pb_data/summareader-sync.json',
       'ReadWritePaths=/home/you/pb_data',
       'WantedBy=default.target',
     ]) {
@@ -86,6 +85,7 @@ void main() {
       'Environment="SYNC_BIND=10.10.20.1"',
       'Environment="SYNC_PORT=9000"',
       'Environment="SYNC_UID=1000"',
+      'Environment="SUMMAREADER_METRICS_TOKEN=sesame"',
       'WorkingDirectory=/home/you/src/sync',
     ]) {
       expect(unit, contains(want));
@@ -104,14 +104,12 @@ void main() {
   // a server full of them, which reads exactly like a server nobody has paired
   // with. So the token is read back out of the unit that is already installed.
   test('the tokens are read out of an installed unit, not minted again', () {
-    final unit = renderUnit(
-      const ServiceConfig(
-        exe: '/bin/summareader-sync',
-        addr: '127.0.0.1:8099',
-        dir: '/data',
-        tokens: Tokens(metrics: 'the-one-it-has', operator: 'and-the-other'),
-      ),
-    );
+    // As a console before 3.4 wrote it, with the tokens in the unit.
+    const unit =
+        'Environment="SUMMAREADER_METRICS_TOKEN=the-one-it-has"\n'
+        'Environment="SUMMAREADER_OPERATOR_TOKEN=and-the-other"\n'
+        'ExecStart=/bin/summareader-sync serve --http=127.0.0.1:8099 '
+        '--dir=/data\n';
 
     final tokens = resolveTokens(const {}, unit);
     expect(tokens.metrics, 'the-one-it-has');
@@ -128,24 +126,10 @@ void main() {
     expect(tokens.metrics, isNotEmpty);
     expect(tokens.operator, isNotEmpty);
     expect(tokens.metrics, isNot(tokens.operator));
-
-    final unit = renderUnit(
-      ServiceConfig(
-        exe: '/bin/s',
-        addr: '127.0.0.1:8099',
-        dir: '/d',
-        tokens: tokens,
-      ),
-    );
-    expect(
-      unitEnv(unit, 'SUMMAREADER_METRICS_TOKEN'),
-      isNot(unitEnv(unit, 'SUMMAREADER_OPERATOR_TOKEN')),
-    );
   });
 
-  // The server reads its environment before its config file, so a variable
-  // from the console would quietly replace the operator's own setting.
-  test("the config file's metrics token wins over the console's", () {
+  // The file is what the server reads, so a token there is the one to hold.
+  test("the config file's metrics token wins over the unit's", () {
     const installed =
         'Environment="SUMMAREADER_METRICS_TOKEN=old"\n'
         'Environment="SUMMAREADER_OPERATOR_TOKEN=op"\n';
@@ -153,21 +137,6 @@ void main() {
 
     expect(tokens.metrics, 'mine');
     expect(tokens.operator, 'op');
-    expect(
-      tokens.environment.containsKey('SUMMAREADER_METRICS_TOKEN'),
-      isFalse,
-    );
-    expect(tokens.environment['SUMMAREADER_OPERATOR_TOKEN'], 'op');
-
-    final unit = renderUnit(
-      ServiceConfig(
-        exe: '/bin/s',
-        addr: '127.0.0.1:8099',
-        dir: '/d',
-        tokens: tokens,
-      ),
-    );
-    expect(unit, isNot(contains('SUMMAREADER_METRICS_TOKEN')));
   });
 
   test('the unit is written readable by its owner alone', () async {
@@ -209,10 +178,7 @@ void main() {
         exists: (path) => path == installed || path == mounted,
       );
 
-      expect(
-        unitFor(exe!),
-        contains('ExecStart=$installed serve --http=127.0.0.1:8099'),
-      );
+      expect(unitFor(exe!), contains('ExecStart=$installed serve --config='));
     });
 
     test('a mount path an older console wrote is not kept', () {
@@ -986,18 +952,11 @@ void _startingWithTheWindow() {
     test(
       'the console\'s own child is given a supervisor and a unit is not',
       () {
-        final argv = supervisedArgv(
-          '/bin/summareader-sync',
-          '1.2.3.4:9',
-          '/d',
-          42,
-        );
+        final argv = supervisedArgv('/bin/summareader-sync', '/d/c.json', 42);
 
         expect(
           argv,
-          containsAllInOrder(
-            serveArgv('/bin/summareader-sync', '1.2.3.4:9', '/d'),
-          ),
+          containsAllInOrder(serveArgv('/bin/summareader-sync', '/d/c.json')),
         );
         expect(argv.last, '--supervisor-pid=42');
 

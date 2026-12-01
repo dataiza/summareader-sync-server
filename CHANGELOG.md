@@ -7,6 +7,7 @@ release workflow refuses to publish without a section here that names it.
 
 - `GET /operator/config` lists every setting with its value, the layer that decided it (`default`, `file`, `env` or `flag`) and whether the page may change it; tokens are reported only as set or not. `PUT /operator/config` saves `http`, `public_url` and `pair_idle_minutes` to the config file when neither the environment nor a flag sets them, and answers that a restart is needed. Both are on the operator token.
 - The server page shows the server's settings and saves the three it may change (address and port, public address, log-out time), saying that they take effect when the server restarts. Anything the environment or a command-line flag sets is shown as read-only with its owner named, and tokens only as set or not set.
+- The desktop window starts its server with `serve --config=<file>` alone, and keeps the address and both tokens in that config file (written 0600) rather than in the server's environment or in the unit's `Environment=` lines. Tokens an older unit carries are copied into the file, so devices, scrapers and the page keep working. The web page password is shown in the window under *How it is reached*, masked, with *Copy* and *Change*; *Change* restarts a server the window runs.
 
 ## 3.3.0
 

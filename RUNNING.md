@@ -208,27 +208,20 @@ this version has never heard of, so a comment or a newer server's setting
 survives a port change. The write is a temporary file and a rename, and a
 malformed existing file is refused rather than replaced.
 
-**The console never writes a token into this file.** It holds two of its own,
-and they are different values: a metrics token for its status pane and an
-operator token for the device controls, so a metrics token handed to a scraper
-cannot enrol or remove a device. Where they live depends on who runs the
-server:
-
-- **The window's own server** gets both in its environment. They are minted
-  when the window opens and kept nowhere, so they last as long as the window.
-- **A unit installed with *Start at login*** carries both as `Environment=`
-  lines in `~/.config/systemd/user/summareader-sync.service`, so a window opened
-  later can still talk to the server. The console writes that file readable by
-  you alone (mode 0600), and narrows one an older console left readable by
-  everybody as soon as it opens. A unit installed before the two were separate
-  holds one value under both names, and keeps it across rewrites, because the
-  server it runs holds that value too. To give it two, turn *Start at login*
-  off, reopen the console, and turn it on again.
-
-A `metrics_token` or `operator_token` you set in this file wins over the
-console's own: the console uses it and does not pass the variable that would
-override it. It is never shown next to the address in the window, where the
-address is meant to be copied and the token is not.
+**The console keeps its tokens in this file.** It holds two, and they are
+different values: a metrics token for its status pane and an operator token for
+the device controls, so a metrics token handed to a scraper cannot enrol or
+remove a device. The operator token is also the [web page](#the-web-page)'s
+password. Before it starts a server — its own or the unit's — the console
+writes whatever of `http`, `dir` (only when the database is somewhere else than
+the file), `operator_token` and `metrics_token` the file does not already say,
+and then starts the server with `serve --config=<this file>` and nothing else:
+no address or directory flag, and no token in the process's environment or in
+the unit (a `docker compose` unit still passes them as variables, since the
+container reads its own file). A value already in the file is kept, so a token you set there is the
+one the console uses. A unit an older console wrote with the tokens in
+`Environment=` lines keeps them: the console reads them back and writes the same
+values into the file. The file is written readable by you alone (mode 0600).
 
 ## The desktop console
 
@@ -273,6 +266,7 @@ What it shows and what each control does:
 | **status line** | whether the server is up, on which address, and — when a unit is installed — that systemd is the one running it. Also when there is no server binary to be found, which is the one failure that would otherwise look like a button that does nothing |
 | **counts** | devices, log entries and what the database weighs |
 | **the device list** | every device paired with this server: what it is called, when it was last heard from, and how many entries it has sent. Revoked devices stay on the list and say so — a device someone stopped is one they should still be able to see — and so does a device that has sent nothing, which is either brand new or not getting through |
+| **Web page password** | under *How it is reached*: the [web page](#the-web-page)'s password, which is the operator token in the config file. Hidden until *Show*; *Copy* puts it on the clipboard for a minute; *Change* writes a new one to the file and restarts a server the window runs (its own, or the unit), so a browser logged in with the old one is asked again |
 | **Address** | the bind address and port. Loopback and `0.0.0.0` are offered first because they are the two *decisions*; after them, every address this machine actually answers on, labelled with its interface. Changing either restarts the server, writes the [config file](#configuration), and rewrites the unit when there is one — both, because a unit and a config that disagree are worse than either |
 | **Data directory** | where the database is. Set with `--dir` at launch; not editable here |
 | **Start at login** | writes `~/.config/systemd/user/summareader-sync.service` and enables it, so the server comes back after a reboot without the console. Unchecking removes it again. Linux only — the row is absent elsewhere |
@@ -299,8 +293,8 @@ child leaves the next Start finding the port taken with nothing to say why —
 and never stops a server systemd owns, since being left running is the whole
 point of having installed one.
 
-The metrics token, when a unit is installed, is read back out of that unit
-rather than minted fresh. A new token against a full server reads as zero
+The tokens come from the config file, and when it has none from an installed
+unit, before a fresh one is minted. A new token against a full server reads as zero
 devices, which looks exactly like a server nobody has ever paired with.
 
 The QR code the console draws carries the address, a token and the
@@ -321,7 +315,9 @@ https://<server>:8099/
 ```
 
 It is there only when an operator token is set (`SUMMAREADER_OPERATOR_TOKEN`
-or `operator_token`), and that token is the password the page asks for. It is the only thing guarding
+or `operator_token`), and that token is the password the page asks for. A
+server the desktop window started always has one: the web page password is in
+the window under *Configuration › How it is reached*. It is the only thing guarding
 the page and `/operator/*` on the LAN, so make it a long random token
 (`openssl rand -hex 24`), not a memorable password. The
 page holds nothing until it is typed, and loads nothing from anywhere but

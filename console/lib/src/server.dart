@@ -8,6 +8,7 @@ import 'package:http/io_client.dart';
 
 import '../screens/api.dart';
 import '../screens/addresses.dart' show splitBind;
+import 'config.dart';
 import 'service.dart';
 
 /// The server's certificate, beside its database. The server makes it on its
@@ -118,13 +119,21 @@ class SyncServer {
     required this.dir,
     required this.tokens,
     required this.addr,
+    String? configDir,
     bool Function()? managedBy,
-  }) : _managedBy = managedBy ?? serviceInstalled;
+  }) : configDir = configDir ?? dir,
+       _managedBy = managedBy ?? serviceInstalled;
 
   /// Null when no server binary could be found on this machine.
   final String? exe;
   final String dir;
-  final Tokens tokens;
+
+  /// Where the config file the server is started from is. See `Dirs`.
+  final String configDir;
+
+  /// What this window asks the server with. Taken from the config file at
+  /// every start, and replaced when the web page password is changed.
+  Tokens tokens;
 
   /// The address the server binds to. It moves while the console is open —
   /// changing it is a stop, a rebind and a start, because a listening socket
@@ -178,6 +187,13 @@ class SyncServer {
       await _asking(tokens.metrics, (api) => api.text('/instance')) != null;
 
   Future<void> start() async {
+    // The file is what the server reads, so it has to hold the address and
+    // both tokens first. Then the window holds what the file holds: a password
+    // somebody edited in by hand is the one the server will answer to.
+    tokens = resolveTokens(
+      ensureConfig(configDir, addr: addr, dataDir: dir, tokens: tokens),
+      '',
+    );
     if (managed) {
       await systemctl(['start', unitName]);
       return;
@@ -192,16 +208,12 @@ class SyncServer {
 
     // The console's own pid goes with it, so the child can end itself if this
     // window is killed outright rather than closed. See [supervisedArgv].
-    final argv = supervisedArgv(binary, addr, dir, pid);
-    // The metrics token is what switches the metrics endpoints on. The status
-    // pane reads those rather than opening the database beside the server:
-    // the counts already exist over HTTP, and a second writer on one SQLite
-    // file does not. The operator token is a separate value, so that one
-    // handed to a scraper cannot enrol a device — see [Tokens].
+    final argv = supervisedArgv(binary, configPath(configDir), pid);
+    // No tokens in the environment: they are in the file, and a process's
+    // environment can be read by anybody who can list processes.
     final child = await Process.start(
       argv.first,
       argv.skip(1).toList(),
-      environment: tokens.environment,
       mode: ProcessStartMode.inheritStdio,
     );
     _child = child;
@@ -279,6 +291,25 @@ class SyncServer {
   /// says which.
   Future<FirstDevice?> enrol(String label) =>
       _asking(tokens.operator, (api) => api.enrol(label));
+}
+
+/// Gives the web page a new password, and restarts the server so it answers to
+/// it — when the server is this window's to restart.
+///
+/// [systemService] is a server a system service runs: not this window's to
+/// stop, so it takes the new password at its own next start. Nothing passes
+/// it yet: the window cannot install a system service so far.
+Future<Tokens> changePassword(
+  String configDir,
+  Tokens tokens, {
+  required bool running,
+  bool systemService = false,
+  required Future<void> Function() restart,
+}) async {
+  final next = Tokens(metrics: tokens.metrics, operator: newToken());
+  saveConfig(configDir, {'operator_token': next.operator});
+  if (running && !systemService) await restart();
+  return next;
 }
 
 /// Why the console will not start the server on its own, or null when it may.

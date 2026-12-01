@@ -120,8 +120,8 @@ class _ConsoleScreenState extends State<ConsoleScreen>
     // and tokens are on disk. Both are read back rather than starting from
     // this console's defaults: a fresh token would leave the pane reporting
     // zero devices against a server full of them, which reads exactly like a
-    // server nobody has paired with. A token in the config file beside the
-    // database beats both — see [resolveTokens].
+    // server nobody has paired with. A token in the config file beats both —
+    // see [resolveTokens] — and every start writes what it holds there.
     final installed = serviceInstalled() ? serviceBind() : '';
     if (serviceInstalled()) {
       // A unit an older console wrote is readable by everybody on the machine
@@ -133,7 +133,8 @@ class _ConsoleScreenState extends State<ConsoleScreen>
     _server = SyncServer(
       exe: exe,
       dir: _dir,
-      tokens: resolveTokens(readConfig(_dir), installedUnit()),
+      configDir: widget.configDir,
+      tokens: resolveTokens(readConfig(widget.configDir), installedUnit()),
       addr: installed.isEmpty ? widget.addr : installed,
     );
     _compose = exe == null ? null : composeFile(exe, _dir);
@@ -154,6 +155,7 @@ class _ConsoleScreenState extends State<ConsoleScreen>
       compose: _compose != null,
       updatable: _updatable,
       autoUpdate: wantsAuto,
+      password: _server.tokens.operator,
     );
 
     // After the first frame, because a dialog needs a Navigator and there is
@@ -353,6 +355,7 @@ class _ConsoleScreenState extends State<ConsoleScreen>
         // that acts on it did not.
         updateInstalled: _state.updateInstalled,
         fingerprint: _server.fingerprint,
+        password: _server.tokens.operator,
       );
     });
   }
@@ -388,6 +391,7 @@ class _ConsoleScreenState extends State<ConsoleScreen>
       exe: exe ?? '',
       addr: addr ?? _server.addr,
       dir: _dir,
+      configDir: widget.configDir,
       tokens: _server.tokens,
       compose: compose,
       uid: _uid(),
@@ -468,18 +472,9 @@ class _ConsoleScreenState extends State<ConsoleScreen>
   /// is one — otherwise the address changes here and comes back the old one at
   /// the next login, with nothing said.
   ///
-  /// Both, not one: a unit and a config that disagree are worse than either,
-  /// because which of them wins depends on how the server was started that
-  /// day. The unit passes --http, which beats the file, so writing the file
-  /// alone would leave the service on the old address; writing the unit alone
-  /// would lose the address for every launch that is not the service.
-  ///
-  /// No token is written to the config file. With a unit installed both are
-  /// in the unit, which is written readable by its owner alone; without one
-  /// they live for as long as this window does. A `metrics_token` or
-  /// `operator_token` an operator wrote into the file beside the database is
-  /// read, used in preference to the console's own, and never shown beside
-  /// the address.
+  /// Both, not one: a unit an older console wrote passes --http, which beats
+  /// the file, so writing the file alone would leave the service on the old
+  /// address. A unit this console writes runs the file and nothing else.
   /// Renames the server.
   ///
   /// Display only — the identity `/instance` answers with is generated and
@@ -812,9 +807,8 @@ class _ConsoleScreenState extends State<ConsoleScreen>
         _server = SyncServer(
           exe: _server.exe,
           dir: wanted,
-          // Read again, because the server will read the config file beside
-          // the new directory and not the old one.
-          tokens: resolveTokens(readConfig(wanted), installedUnit()),
+          configDir: widget.configDir,
+          tokens: _server.tokens,
           addr: _server.addr,
         );
         _compose = _server.exe == null
@@ -875,6 +869,29 @@ class _ConsoleScreenState extends State<ConsoleScreen>
     if (!serviceInstalled()) return;
     try {
       await installService(_serviceConfig(docker: docker));
+    } on Object catch (error) {
+      _fail(error);
+    }
+    await _refresh();
+  }
+
+  /// A new web page password. The server answers to it once it has
+  /// restarted, so a server this window runs is restarted at once — the
+  /// child, or the user service, whose unit is rewritten first so it runs
+  /// the config file rather than tokens an older console put in the unit.
+  Future<void> _changePassword() async {
+    try {
+      _server.tokens = await changePassword(
+        widget.configDir,
+        _server.tokens,
+        running: await _server.running,
+        restart: () async {
+          if (_server.managed) await installService(_serviceConfig());
+          await _server.stop();
+          await _server.start();
+        },
+      );
+      if (mounted) setState(() => _state = _state.withError(null));
     } on Object catch (error) {
       _fail(error);
     }
@@ -972,6 +989,8 @@ class _ConsoleScreenState extends State<ConsoleScreen>
     },
     onAtLogin: _setAtLogin,
     onAutostart: _setAutostart,
+    onCopyPassword: () => copySecret(_server.tokens.operator),
+    onChangePassword: _changePassword,
     onRename: _renameDevice,
     onRevoke: _revokeDevice,
     onResume: _resumeDevice,

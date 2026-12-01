@@ -1,7 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
-import 'service.dart' show narrowSync;
+import 'service.dart' show Tokens, narrowSync;
 
 /// The server's config file, from the console's side.
 ///
@@ -62,6 +62,31 @@ void saveConfig(String dir, Map<String, dynamic> updates) {
     '${const JsonEncoder.withIndent('  ').convert(values)}\n',
   );
   tmp.renameSync(file.path);
+}
+
+/// Fills in what a server started from this file needs and the file does not
+/// say yet: where it listens, where the database is when that is not beside
+/// the file, and both tokens. What is there already is kept — an address or a
+/// password somebody set is theirs, and a device or a browser holds it.
+///
+/// Returns what the file then says.
+Map<String, dynamic> ensureConfig(
+  String configDir, {
+  required String addr,
+  required String dataDir,
+  required Tokens tokens,
+}) {
+  final have = readConfig(configDir);
+  bool says(String key) =>
+      have[key] is String && (have[key] as String).trim().isNotEmpty;
+  final missing = <String, dynamic>{
+    if (!says('http')) 'http': addr,
+    if (dataDir != configDir && !says('dir')) 'dir': dataDir,
+    if (!says('operator_token')) 'operator_token': tokens.operator,
+    if (!says('metrics_token')) 'metrics_token': tokens.metrics,
+  };
+  if (missing.isNotEmpty) saveConfig(configDir, missing);
+  return readConfig(configDir);
 }
 
 /// The bind address the file names, or empty when it names none.

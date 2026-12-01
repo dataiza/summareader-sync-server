@@ -5,6 +5,7 @@ import 'dart:math';
 import 'package:flutter/foundation.dart' show kDebugMode;
 
 import '../screens/addresses.dart' show splitBind;
+import 'config.dart' show configPath, ensureConfig;
 
 /// Leaving the server running when the console is closed, as a systemd *user*
 /// service — the same thing scripts/install.sh does, written from the console
@@ -26,11 +27,15 @@ const unitName = 'summareader-sync.service';
 /// would mean the desktop path and the service path drifting into two
 /// different servers, with nothing to notice the difference until one of them
 /// is serving a database the other never saw.
-List<String> serveArgv(String exe, String addr, String dir) => [
+///
+/// The config file and nothing else. The address, the data directory and both
+/// tokens are in it, so what the window shows and what the server runs with
+/// are read from one place — and the tokens are not in a unit or in a
+/// process's environment, where anybody who can list processes could read them.
+List<String> serveArgv(String exe, String configFile) => [
   exe,
   'serve',
-  '--http=$addr',
-  '--dir=$dir',
+  '--config=$configFile',
 ];
 
 /// The same argv, plus the one flag a child this console started gets: the pid
@@ -41,8 +46,8 @@ List<String> serveArgv(String exe, String addr, String dir) => [
 /// is the entire point of having installed one. A supervisor pid in there would
 /// be a server that stops itself the first time somebody closes a window, or,
 /// worse, when a later process happens to be given that number.
-List<String> supervisedArgv(String exe, String addr, String dir, int pid) => [
-  ...serveArgv(exe, addr, dir),
+List<String> supervisedArgv(String exe, String configFile, int pid) => [
+  ...serveArgv(exe, configFile),
   '--supervisor-pid=$pid',
 ];
 
@@ -64,31 +69,14 @@ const operatorEnv = 'SUMMAREADER_OPERATOR_TOKEN';
 /// enrols, stops and removes devices. Until 716 the console gave both names one
 /// value and wrote it into a unit anybody on the machine could read, so a
 /// scraper set up from that file could also enrol devices.
+///
+/// Both live in the config file, written there by `ensureConfig` before the
+/// server starts. The operator token is the web page's password.
 class Tokens {
-  const Tokens({
-    required this.metrics,
-    required this.operator,
-    this.fromConfig = const {},
-  });
+  const Tokens({required this.metrics, required this.operator});
 
   final String metrics;
   final String operator;
-
-  /// The environment names whose value the config file already gives.
-  final Set<String> fromConfig;
-
-  /// What the server is started with: each token the config file does not
-  /// already name.
-  ///
-  /// The server reads the environment before the file, so passing one the file
-  /// also names would quietly replace the operator's own setting with the
-  /// console's.
-  Map<String, String> get environment => {
-    if (metrics.isNotEmpty && !fromConfig.contains(metricsEnv))
-      metricsEnv: metrics,
-    if (operator.isNotEmpty && !fromConfig.contains(operatorEnv))
-      operatorEnv: operator,
-  };
 }
 
 /// Where each token comes from: the config file the server will read, then the
@@ -99,20 +87,16 @@ class Tokens {
 /// a running service has to hold what that server holds — minting afresh would
 /// leave the pane reporting zero devices against a server full of them.
 Tokens resolveTokens(Map<String, dynamic> config, String unit) {
-  final fromConfig = <String>{};
   String pick(String key, String env) {
     final set = config[key];
-    if (set is String && set.trim().isNotEmpty) {
-      fromConfig.add(env);
-      return set.trim();
-    }
+    if (set is String && set.trim().isNotEmpty) return set.trim();
     final installed = unitEnv(unit, env);
     return installed.isNotEmpty ? installed : newToken();
   }
 
   final metrics = pick('metrics_token', metricsEnv);
   final operator = pick('operator_token', operatorEnv);
-  return Tokens(metrics: metrics, operator: operator, fromConfig: fromConfig);
+  return Tokens(metrics: metrics, operator: operator);
 }
 
 /// Everything that differs between one installation and the next. A null
@@ -123,14 +107,19 @@ class ServiceConfig {
     required this.addr,
     required this.dir,
     required this.tokens,
+    String? configDir,
     this.compose,
     this.uid = 0,
     this.gid = 0,
-  });
+  }) : configDir = configDir ?? dir;
 
   final String exe;
   final String addr;
   final String dir;
+
+  /// Where the config file the binary unit runs is. The data directory unless
+  /// somebody chose another one, which the file's `dir` key then names.
+  final String configDir;
   final Tokens tokens;
   final String? compose;
   final int uid;
@@ -144,6 +133,10 @@ class ServiceConfig {
 /// Every value is quoted in Environment= lines: a data directory with a space
 /// in it is unremarkable on a desktop and unquoted would silently become two
 /// variables, one of them empty.
+///
+/// The binary unit carries no token: it runs the config file, which holds
+/// them. Only the container gets them, as variables, because its config file
+/// is inside the image's /data and not this one.
 String renderUnit(ServiceConfig c) {
   final b = StringBuffer();
 
@@ -157,17 +150,17 @@ String renderUnit(ServiceConfig c) {
   b.writeln();
 
   b.writeln('[Service]');
-  // The same environment a child of the console is started with — see
-  // [Tokens.environment]. Secrets in a unit, which is why [installService]
-  // writes it readable by its owner alone.
-  c.tokens.environment.forEach((name, value) {
-    b.writeln('Environment="$name=$value"');
-  });
 
   final compose = c.compose;
   if (compose == null) {
-    b.writeln('ExecStart=${serveArgv(c.exe, c.addr, c.dir).join(' ')}');
+    b.writeln(
+      'ExecStart=${serveArgv(c.exe, configPath(c.configDir)).join(' ')}',
+    );
   } else {
+    // Secrets in a unit, which is why [installService] writes it readable by
+    // its owner alone.
+    b.writeln('Environment="$metricsEnv=${c.tokens.metrics}"');
+    b.writeln('Environment="$operatorEnv=${c.tokens.operator}"');
     // The compose file offers one port on loopback and one on a named
     // address, so the bind chosen in the console reaches the container as
     // those two variables rather than as a flag.
@@ -195,7 +188,11 @@ String renderUnit(ServiceConfig c) {
     b.writeln('NoNewPrivileges=true');
     b.writeln('PrivateTmp=true');
     b.writeln('ProtectSystem=strict');
-    b.writeln('ReadWritePaths=${c.dir}');
+    // The config file's directory too when it is another one: the server
+    // writes the file when the web page saves a setting.
+    b.writeln(
+      'ReadWritePaths=${c.dir}${c.configDir == c.dir ? '' : ' ${c.configDir}'}',
+    );
   }
 
   b.writeln();
@@ -306,6 +303,16 @@ String? unitServer({
 /// path: the bind address changed in the console has to reach the unit too, or
 /// the service comes back on the old one.
 Future<void> installService(ServiceConfig config) async {
+  // The binary unit runs the config file, so what it reads has to be there
+  // before it starts.
+  if (config.compose == null) {
+    ensureConfig(
+      config.configDir,
+      addr: config.addr,
+      dataDir: config.dir,
+      tokens: config.tokens,
+    );
+  }
   final path = File(unitPath());
   await path.parent.create(recursive: true);
   await writePrivate(path, renderUnit(config));

@@ -50,8 +50,13 @@ class ConsoleState {
     this.autoUpdate = false,
     this.updateInstalled,
     this.fingerprint,
+    this.password,
     this.desktop = true,
   });
+
+  /// The web page's password, which is the server's operator token. Drawn
+  /// masked until somebody asks to see it, and only in the window.
+  final String? password;
 
   /// Whether this is the desktop window. The web page is the same screen
   /// served by the server itself: there is no process to start, no binary to
@@ -223,6 +228,7 @@ class ConsoleState {
     // line about restarting arrived without the button that does it.
     updateInstalled: keepUpdate ? this.updateInstalled : updateInstalled,
     fingerprint: fingerprint,
+    password: password,
     desktop: desktop,
   );
 
@@ -261,6 +267,8 @@ class ConsoleView extends StatefulWidget {
     this.onDismissUpdate,
     this.onRestart,
     this.onLogout,
+    this.onCopyPassword,
+    this.onChangePassword,
     this.footer,
   });
 
@@ -308,6 +316,12 @@ class ConsoleView extends StatefulWidget {
   /// The web page's way out, in the place the desktop has Configuration.
   final VoidCallback? onLogout;
 
+  /// The web page password's two buttons. The row is drawn only when they
+  /// are given, which the web page never does: it is the page the password
+  /// opens.
+  final VoidCallback? onCopyPassword;
+  final VoidCallback? onChangePassword;
+
   /// Drawn after Devices on the main page, for whatever the host of this view
   /// has to add that the view cannot know about.
   final Widget? footer;
@@ -341,6 +355,9 @@ class _ConsoleViewState extends State<ConsoleView> {
   bool _settings = false;
 
   ConfigPage _config = ConfigPage.reached;
+
+  /// Whether the web page password is drawn in the clear.
+  bool _showPassword = false;
 
   ConsoleState get state => widget.state;
 
@@ -969,6 +986,45 @@ class _ConsoleViewState extends State<ConsoleView> {
             child: _PortField(port: port, onSubmitted: widget.onPort),
           ),
         ),
+        if (state.password case final password?
+            when widget.onCopyPassword != null)
+          _row(
+            'Web page password',
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              alignment: WrapAlignment.end,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                // A fixed row of dots, so the mask does not give away the
+                // length either.
+                SelectableText(
+                  _showPassword ? password : '••••••••••••',
+                  style: Ar.bodyStyle(13, color: Ar.dim(0.75)),
+                ),
+                PillButton(
+                  label: _showPassword ? 'Hide' : 'Show',
+                  height: 34,
+                  onTap: () => setState(() => _showPassword = !_showPassword),
+                ),
+                PillButton(
+                  label: 'Copy',
+                  icon: Icons.copy,
+                  height: 34,
+                  onTap: widget.onCopyPassword,
+                ),
+                PillButton(
+                  label: 'Change',
+                  height: 34,
+                  onTap: widget.onChangePassword,
+                ),
+              ],
+            ),
+            hint:
+                'What the web page at https://${state.addr} asks for. Change '
+                'makes a new one and restarts the server; a browser logged in '
+                'with the old one is asked again.',
+          ),
         _row(
           'Data directory',
           SizedBox(
