@@ -352,6 +352,14 @@ void main() {
         isTrue,
       );
       expect(
+        fromGitHub(Uri.parse('https://release-assets.githubusercontent.com/x')),
+        isTrue,
+      );
+      expect(
+        fromGitHub(Uri.parse('https://githubusercontent.com.example.com/x')),
+        isFalse,
+      );
+      expect(
         fromGitHub(Uri.parse('https://github.com.example.com/x')),
         isFalse,
       );

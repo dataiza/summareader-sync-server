@@ -366,11 +366,13 @@ Future<String?> replaceRunningImage(
 }
 
 /// Whether [url] is https on GitHub, which is the only place a release of
-/// this console lives. The asset URL is on github.com and redirects to
-/// objects.githubusercontent.com, so both are needed. Card 1028.
+/// this console lives. The asset URL is on github.com and redirects to a
+/// githubusercontent.com host, whose name GitHub has changed before
+/// (objects., then release-assets.), so any of its subdomains passes. A
+/// hostile file there still fails the signature check. Card 1028.
 bool fromGitHub(Uri url) =>
     url.scheme == 'https' &&
-    (url.host == 'github.com' || url.host == 'objects.githubusercontent.com');
+    (url.host == 'github.com' || url.host.endsWith('.githubusercontent.com'));
 
 String _offSite(Uri url) =>
     'The update would come from ${url.scheme}://${url.host}, which is not '
