@@ -8,6 +8,7 @@ import 'package:summareader_sync_console/src/config.dart';
 import 'package:summareader_sync_console/src/console_screen.dart';
 import 'package:summareader_sync_console/src/server.dart';
 import 'package:summareader_sync_console/src/service.dart';
+import 'package:summareader_sync_console/src/service_cli.dart';
 
 /// The window starts its server from the config file and nothing else, so the
 /// tokens live in that file and the web page password can be shown, copied and
@@ -70,19 +71,38 @@ void main() {
     expect(() => (tokens as dynamic).environment, throwsNoSuchMethodError);
   });
 
-  test('a unit runs the config file and carries no token', () {
-    final unit = renderUnit(
+  test('Start at login fills the file, then has the command install', () async {
+    final ran = <List<String>>[];
+    await installService(
       ServiceConfig(
-        exe: '/bin/s',
+        exe: '/home/u/.local/bin/summareader-sync',
         addr: '127.0.0.1:8099',
         dir: '/data',
-        configDir: '/conf',
+        configDir: dir.path,
         tokens: const Tokens(metrics: 'm', operator: 'o'),
       ),
+      ServiceCli(
+        '/mnt/summareader-sync',
+        run: (exe, args) async {
+          ran.add([exe, ...args]);
+          return ProcessResult(0, 0, '', '');
+        },
+      ),
     );
-    expect(unit, contains('ExecStart=/bin/s serve --config=/conf/$configName'));
-    expect(unit, isNot(contains('TOKEN')));
-    expect(unit, contains('ReadWritePaths=/data /conf'));
+
+    // The service runs the file, so the file holds what it needs first.
+    expect(readConfig(dir.path)['operator_token'], 'o');
+    expect(readConfig(dir.path)['dir'], '/data');
+    // And the binary it runs is the one chosen for the unit, not the one the
+    // command is run from.
+    expect(ran.single, [
+      '/mnt/summareader-sync',
+      'service',
+      'install',
+      '--user',
+      '--config=${configPath(dir.path)}',
+      '--exe=/home/u/.local/bin/summareader-sync',
+    ]);
   });
 
   /// Starts a stand-in server that writes down its argv, and whether it was

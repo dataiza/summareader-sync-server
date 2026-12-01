@@ -269,7 +269,7 @@ What it shows and what each control does:
 | **Web page password** | under *How it is reached*: the [web page](#the-web-page)'s password, which is the operator token in the config file. Hidden until *Show*; *Copy* puts it on the clipboard for a minute; *Change* writes a new one to the file and restarts a server the window runs (its own, or the unit), so a browser logged in with the old one is asked again |
 | **Address** | the bind address and port. Loopback and `0.0.0.0` are offered first because they are the two *decisions*; after them, every address this machine actually answers on, labelled with its interface. Changing either restarts the server, writes the [config file](#configuration), and rewrites the unit when there is one — both, because a unit and a config that disagree are worse than either |
 | **Data directory** | where the database is. Set with `--dir` at launch; not editable here |
-| **Start at login** | writes `~/.config/systemd/user/summareader-sync.service` and enables it, so the server comes back after a reboot without the console. Unchecking removes it again. Linux only — the row is absent elsewhere |
+| **Start at login** | runs `summareader-sync service install --user` (below): a systemd user unit on Linux, a launchd agent on macOS, the Run key on Windows, so the server comes back after a reboot without the console. Unchecking runs `service uninstall --user`. A unit an older console wrote, with the tokens in it, is rewritten this way when the window opens, its address, data directory and tokens moved into the config file first. The container choice is Linux only, and the window still writes that unit itself |
 | **running** | what that unit runs: this binary, or `docker compose`. The container choice appears only when there is a `docker-compose.yml` next to the binary or beside the data directory |
 | **Start / Stop** | the server. With a unit installed this drives `systemctl --user`; without one it starts a child process |
 | **Open dashboard** | PocketBase's admin interface, which is the real one — see [Administration](#administration) |
@@ -479,9 +479,9 @@ From a copy of the repository the script does the same, and builds it first:
 ./scripts/install.sh --uninstall  # reversed; the database is kept
 ```
 
-The console's "Start at login" switch does the same thing, for somebody who
-has the binaries and not the repository. Either way it is a *user* service,
-under `~/.config/systemd/user`: this holds one person's ciphertext on one
+The console's "Start at login" switch runs the same `service install --user`,
+for somebody who has the binaries and not the repository. Either way it is a
+*user* service, on Linux under `~/.config/systemd/user`: this holds one person's ciphertext on one
 person's machine, and a unit there needs no root to install, inspect or remove.
 For a shared box, copy it to `/etc/systemd/system`, give it a `User=` and drop
 the `--user` flags.

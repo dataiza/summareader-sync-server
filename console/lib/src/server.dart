@@ -10,6 +10,7 @@ import '../screens/api.dart';
 import '../screens/addresses.dart' show splitBind;
 import 'config.dart';
 import 'service.dart';
+import 'service_cli.dart';
 
 /// The server's certificate, beside its database. The server makes it on its
 /// first start; see tls.go. Card 713.
@@ -105,8 +106,8 @@ String? serverOnPath() {
   return null;
 }
 
-/// The server the console supervises, as a child process — or, when a unit is
-/// installed, as something systemd owns and this only asks about.
+/// The server the console supervises, as a child process — or, when a service
+/// is installed, as something the system owns and this only asks about.
 ///
 /// A child process rather than something embedded, so the console's own crash
 /// cannot take the server down with it, and so the desktop path runs exactly
@@ -121,9 +122,12 @@ class SyncServer {
     required this.addr,
     String? configDir,
     this.httpFlag = false,
+    this.cli,
     bool Function()? managedBy,
-  }) : configDir = configDir ?? dir,
-       _managedBy = managedBy ?? serviceInstalled;
+  }) : configDir = configDir ?? dir {
+    _managedBy =
+        managedBy ?? () => serviceInstalled() || (service?.installed ?? false);
+  }
 
   /// Null when no server binary could be found on this machine.
   final String? exe;
@@ -149,17 +153,41 @@ class SyncServer {
   Process? _child;
   bool _childRunning = false;
 
-  /// How the question "is a unit installed" is asked. Injectable only so a
-  /// test can put a unit somewhere other than the developer's own systemd
-  /// directory; nothing in the app passes it.
-  final bool Function() _managedBy;
+  /// The server's `service` command, run from [exe]. Null with no binary, and
+  /// in a test that does not want the developer's own service asked about.
+  final ServiceCli? cli;
 
-  /// True when a systemd unit exists, which makes that unit the owner of the
-  /// server and this console a remote control for it. Never both.
+  /// The user service as [cli] last described it, asked afresh by [running].
+  ServiceStatus? service;
+
+  /// How the question "is a service installed" is asked. Injectable only so a
+  /// test can say without a service; nothing in the app passes it.
+  late final bool Function() _managedBy;
+
+  /// True when a user service is installed, which makes it the owner of the
+  /// server and this console a remote control for it. Never both — two
+  /// processes writing one SQLite file is how a sync server corrupts itself.
+  ///
+  /// A unit or an agent is seen on disk at once; on Windows this is what the
+  /// last `service status` said, which [running] asks at every poll.
   bool get managed => _managedBy();
 
-  Future<bool> get running async =>
-      managed ? await serviceActive() : _childRunning;
+  Future<bool> get running async {
+    final cli = this.cli;
+    // Asked only about a service there is, or on Windows, where there is no
+    // file to tell: a command per poll for a window that runs its own child
+    // would be a process started every thirty seconds to say nothing.
+    if (cli != null && (managed || Platform.isWindows)) {
+      try {
+        service = await cli.status(system: false);
+      } on Object {
+        // A binary too old to have the command, or one that failed to say:
+        // what it said last time stands, and a Linux unit is still on disk.
+      }
+    }
+    if (!managed) return _childRunning;
+    return service?.running ?? await serviceActive();
+  }
 
   /// What the server's certificate hashes to, read afresh each time: the
   /// server writes it on its first start, which may be after this console
@@ -201,7 +229,7 @@ class SyncServer {
       '',
     );
     if (managed) {
-      await systemctl(['start', unitName]);
+      await (cli?.start(system: false) ?? systemctl(['start', unitName]));
       return;
     }
     final binary = exe;
@@ -238,7 +266,7 @@ class SyncServer {
 
   Future<void> stop() async {
     if (managed) {
-      await systemctl(['stop', unitName]);
+      await (cli?.stop(system: false) ?? systemctl(['stop', unitName]));
       return;
     }
     final child = _child;
@@ -346,9 +374,9 @@ String? autostartRefusal({
   required String addr,
   bool managed = false,
 }) {
-  // A unit carries its own ExecStart, so the binary, the directory and the
-  // address were all settled when it was installed and there is nothing left
-  // here to be absent. Starting it is a systemctl call and nothing else.
+  // A service carries its own command line, so the binary, the directory and
+  // the address were all settled when it was installed and there is nothing
+  // left here to be absent. Starting it is one command and nothing else.
   if (managed) return null;
 
   final absent = [

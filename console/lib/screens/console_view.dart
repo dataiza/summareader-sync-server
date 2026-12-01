@@ -134,8 +134,8 @@ class ConsoleState {
   final bool docker;
   final bool compose;
 
-  /// Whether "Start at login" exists at all. A control that cannot work is
-  /// worse than an absent one: it invites the question of why it did nothing.
+  /// Whether this is Linux, where Start at login is a systemd unit that can
+  /// also run the container. Elsewhere it is the binary alone.
   final bool linux;
 
   /// What the server calls itself. Empty means it has never been named, and
@@ -461,12 +461,12 @@ class _ConsoleViewState extends State<ConsoleView> {
               style: Ar.bodyStyle(12.5, color: Ar.dim(0.6), height: 1.5),
             ),
           ),
-        // Not in an AppImage. The unit's ExecStart would name the server
-        // binary inside this image's mount — a path that exists only while
-        // this window is open, and a different one every launch — so the
-        // switch would write a service that cannot start. The headless
-        // install is the answer there, and _thisProgram says so.
-        if (state.linux && !state.updatable) _atLogin(),
+        // Not in an AppImage. The service would name the server binary
+        // inside this image's mount — a path that exists only while this
+        // window is open, and a different one every launch — so the switch
+        // would install a service that cannot start. The headless install is
+        // the answer there, and _thisProgram says so.
+        if (!state.updatable) _atLogin(),
       ],
       ConfigPage.program => [if (state.updatable) _thisProgram()],
     },
@@ -1102,8 +1102,8 @@ class _ConsoleViewState extends State<ConsoleView> {
 
   Widget _atLogin() => _section(
     'Start at login',
-    'A systemd user service, so the server comes back after a reboot without '
-        'this window.',
+    'A service of your user account, so the server comes back after a reboot '
+        'without this window.',
     _card([
       _row(
         'Keep it running',
@@ -1112,7 +1112,7 @@ class _ConsoleViewState extends State<ConsoleView> {
           label: 'Start at login',
           onChanged: widget.onAtLogin,
         ),
-        hint: 'Writes ~/.config/systemd/user/summareader-sync.service.',
+        hint: 'Runs summareader-sync service install --user.',
       ),
       if (state.compose) ...[
         RadioRow(
@@ -1129,7 +1129,7 @@ class _ConsoleViewState extends State<ConsoleView> {
           selected: state.docker,
           onTap: widget.onRunAs == null ? null : () => widget.onRunAs!(true),
         ),
-      ] else
+      ] else if (state.linux)
         Text(
           'No docker-compose.yml beside this binary, so only the binary can '
           'be run as a service.',

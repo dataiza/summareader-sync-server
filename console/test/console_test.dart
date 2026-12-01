@@ -31,39 +31,6 @@ void main() {
   _serverIssuedCode();
   _polling();
 
-  // The unit file is written by the console and read by systemd, and nothing
-  // in between ever looks at it. A wrong ExecStart is a service that fails at
-  // the next login, silently, in a log nobody has open — so the bytes are
-  // asserted here rather than by installing one and hoping.
-  test('the unit runs what the Start button runs', () {
-    const config = ServiceConfig(
-      exe: '/home/you/.local/bin/summareader-sync',
-      addr: '10.10.20.1:8099',
-      dir: '/home/you/pb_data',
-      tokens: Tokens(metrics: 'sesame', operator: 'open'),
-    );
-    final unit = renderUnit(config);
-
-    // The point of the assertion: the line in the unit is the argv the child
-    // process is started with, built by the same function. Two spellings of it
-    // is how the desktop path and the service path drift into two servers.
-    expect(
-      unit,
-      contains(
-        'ExecStart='
-        '${serveArgv(config.exe, configPath(config.configDir)).join(' ')}',
-      ),
-    );
-    for (final want in [
-      'ExecStart=/home/you/.local/bin/summareader-sync serve '
-          '--config=/home/you/pb_data/summareader-sync.json',
-      'ReadWritePaths=/home/you/pb_data',
-      'WantedBy=default.target',
-    ]) {
-      expect(unit, contains(want));
-    }
-  });
-
   test('the container unit passes the bind in as two variables', () {
     final unit = renderUnit(
       const ServiceConfig(
@@ -160,14 +127,8 @@ void main() {
   group('the binary a rewritten unit runs', () {
     const installed = '/home/u/.local/bin/summareader-sync';
     const mounted = '/tmp/.mount_x/usr/bin/summareader-sync';
-    String unitFor(String exe) => renderUnit(
-      ServiceConfig(
-        exe: exe,
-        addr: '127.0.0.1:8099',
-        dir: '/home/u/pb_data',
-        tokens: const Tokens(metrics: 'm', operator: 'o'),
-      ),
-    );
+    String unitFor(String exe) =>
+        'ExecStart=$exe serve --config=/home/u/pb_data/summareader-sync.json\n';
 
     test('an AppImage console keeps the one the unit names', () {
       final exe = unitServer(
@@ -178,7 +139,7 @@ void main() {
         exists: (path) => path == installed || path == mounted,
       );
 
-      expect(unitFor(exe!), contains('ExecStart=$installed serve --config='));
+      expect(exe, installed);
     });
 
     test('a mount path an older console wrote is not kept', () {
@@ -959,17 +920,10 @@ void _startingWithTheWindow() {
           containsAllInOrder(serveArgv('/bin/summareader-sync', '/d/c.json')),
         );
         expect(argv.last, '--supervisor-pid=42');
-
+        // What a service runs, which the `service` command spells the same.
         expect(
-          renderUnit(
-            const ServiceConfig(
-              exe: '/bin/summareader-sync',
-              addr: '1.2.3.4:9',
-              dir: '/d',
-              tokens: Tokens(metrics: 'sesame', operator: 'open'),
-            ),
-          ),
-          isNot(contains('--supervisor-pid')),
+          serveArgv('/bin/summareader-sync', '/d/c.json'),
+          everyElement(isNot(startsWith('--supervisor-pid'))),
         );
       },
     );
@@ -1252,10 +1206,12 @@ void _theTwoPages() {
       expect(asked?.version, '9.9.9');
     });
 
-    testWidgets('a Mac is not offered a systemd service', (tester) async {
-      // systemd is Linux. A Mac starts things at login through launchd, which
-      // this console does not write, so the switch would write a unit nothing
-      // ever reads.
+    testWidgets('a Mac is offered Start at login, and no container', (
+      tester,
+    ) async {
+      // The server's own `service` command writes a launchd agent on a Mac and
+      // the Run key on Windows, so the switch is there too. The container
+      // choice is a systemd unit, so it is not.
       await tester.pumpWidget(
         const MaterialApp(
           home: Scaffold(
@@ -1274,8 +1230,8 @@ void _theTwoPages() {
       await tester.pumpAndSettle();
       await tester.tap(configPill('When it starts'));
       await tester.pumpAndSettle();
-      expect(find.text('Start at login'), findsNothing);
-      expect(find.text('Keep it running'), findsNothing);
+      expect(find.text('Keep it running'), findsOneWidget);
+      expect(find.textContaining('docker'), findsNothing);
       expect(find.text('Start when this opens'), findsOneWidget);
     });
 

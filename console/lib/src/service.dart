@@ -6,27 +6,28 @@ import 'package:flutter/foundation.dart' show kDebugMode;
 
 import '../screens/addresses.dart' show splitBind;
 import 'config.dart' show configPath, ensureConfig;
+import 'service_cli.dart';
 
-/// Leaving the server running when the console is closed, as a systemd *user*
-/// service — the same thing scripts/install.sh does, written from the console
-/// so it works for somebody who has the binaries and not the repository.
+/// Leaving the server running when the console is closed, as a service of the
+/// user: a systemd user unit, a launchd agent or the Run key.
 ///
-/// A user service and not a system one, for the reason the script gives: this
-/// holds one person's ciphertext on one person's machine, and a unit under
-/// ~/.config needs no root to install, inspect or remove.
+/// A user service and not a system one: this holds one person's ciphertext on
+/// one person's machine, and needs no administrator to install, inspect or
+/// remove.
 ///
-/// The unit runs either the server binary or `docker compose`, because "run it
-/// as a container" and "keep it running" are different questions and the
-/// answer to the second is systemd either way.
+/// The server binary's own `service` command writes it ([ServiceCli]), so the
+/// window and a command line on a NAS install the same thing. The one this
+/// file still writes is the Linux unit that runs `docker compose`, because
+/// "run it as a container" and "keep it running" are different questions and
+/// the answer to the second is systemd either way.
 const unitName = 'summareader-sync.service';
 
-/// The argv that starts the server, spelled once.
+/// The argv that starts the server.
 ///
-/// Once, because it is written into the unit here *and* handed to
-/// Process.start when the console supervises a child of its own. Two spellings
-/// would mean the desktop path and the service path drifting into two
-/// different servers, with nothing to notice the difference until one of them
-/// is serving a database the other never saw.
+/// The same one the `service` command puts in the unit, the agent or the Run
+/// key (`serve --config=…`), so the desktop path and the service path run one
+/// server and not two that drift apart until one of them is serving a
+/// database the other never saw.
 ///
 /// The config file and nothing else. The address, the data directory and both
 /// tokens are in it, so what the window shows and what the server runs with
@@ -41,8 +42,8 @@ List<String> serveArgv(String exe, String configFile) => [
 /// The same argv, plus the one flag a child this console started gets: the pid
 /// it should stop when it sees it go.
 ///
-/// Deliberately not inside [serveArgv], because that list is also the unit's
-/// ExecStart and a unit's server has no console to outlive — being left running
+/// Deliberately not inside [serveArgv], because that list is also what a
+/// service runs, and a service's server has no console to outlive — being left running
 /// is the entire point of having installed one. A supervisor pid in there would
 /// be a server that stops itself the first time somebody closes a window, or,
 /// worse, when a later process happens to be given that number.
@@ -126,18 +127,18 @@ class ServiceConfig {
   final int gid;
 }
 
-/// Writes the unit out. A pure function of the config so the thing that ends
-/// up on disk can be asserted in a test rather than by installing it and
-/// reading it back.
+/// Writes the container unit out. A pure function of the config so the thing
+/// that ends up on disk can be asserted in a test rather than by installing it
+/// and reading it back. The binary's unit is the `service` command's.
 ///
 /// Every value is quoted in Environment= lines: a data directory with a space
 /// in it is unremarkable on a desktop and unquoted would silently become two
 /// variables, one of them empty.
 ///
-/// The binary unit carries no token: it runs the config file, which holds
-/// them. Only the container gets them, as variables, because its config file
-/// is inside the image's /data and not this one.
+/// The container gets the tokens as variables, because its config file is
+/// inside the image's /data and not this one.
 String renderUnit(ServiceConfig c) {
+  final compose = c.compose!;
   final b = StringBuffer();
 
   b.writeln('[Unit]');
@@ -151,49 +152,28 @@ String renderUnit(ServiceConfig c) {
 
   b.writeln('[Service]');
 
-  final compose = c.compose;
-  if (compose == null) {
-    b.writeln(
-      'ExecStart=${serveArgv(c.exe, configPath(c.configDir)).join(' ')}',
-    );
-  } else {
-    // Secrets in a unit, which is why [installService] writes it readable by
-    // its owner alone.
-    b.writeln('Environment="$metricsEnv=${c.tokens.metrics}"');
-    b.writeln('Environment="$operatorEnv=${c.tokens.operator}"');
-    // The compose file offers one port on loopback and one on a named
-    // address, so the bind chosen in the console reaches the container as
-    // those two variables rather than as a flag.
-    final (host, port) = splitBind(c.addr);
-    b.writeln('Environment="SYNC_BIND=$host"');
-    b.writeln('Environment="SYNC_PORT=$port"');
-    b.writeln('Environment="SYNC_UID=${c.uid}"');
-    b.writeln('Environment="SYNC_GID=${c.gid}"');
-    b.writeln('WorkingDirectory=${File(compose).parent.path}');
-    b.writeln(
-      'ExecStart=docker compose -f $compose up --abort-on-container-exit',
-    );
-    b.writeln('ExecStop=docker compose -f $compose down');
-  }
+  // Secrets in a unit, which is why [installService] writes it readable by
+  // its owner alone.
+  b.writeln('Environment="$metricsEnv=${c.tokens.metrics}"');
+  b.writeln('Environment="$operatorEnv=${c.tokens.operator}"');
+  // The compose file offers one port on loopback and one on a named address,
+  // so the bind chosen in the console reaches the container as those two
+  // variables rather than as a flag.
+  final (host, port) = splitBind(c.addr);
+  b.writeln('Environment="SYNC_BIND=$host"');
+  b.writeln('Environment="SYNC_PORT=$port"');
+  b.writeln('Environment="SYNC_UID=${c.uid}"');
+  b.writeln('Environment="SYNC_GID=${c.gid}"');
+  b.writeln('WorkingDirectory=${File(compose).parent.path}');
+  b.writeln(
+    'ExecStart=docker compose -f $compose up --abort-on-container-exit',
+  );
+  b.writeln('ExecStop=docker compose -f $compose down');
 
+  // No hardening: the container needs the Docker socket and the image does
+  // its own confining, so it would only be a way to break it.
   b.writeln('Restart=on-failure');
   b.writeln('RestartSec=5');
-
-  // Hardening for the native path only. The database is the one thing the
-  // server writes and everything else being read-only costs nothing here. The
-  // container path is left alone: it needs the Docker socket and the image
-  // does its own confining, so this would only be a way to break it.
-  if (compose == null) {
-    b.writeln();
-    b.writeln('NoNewPrivileges=true');
-    b.writeln('PrivateTmp=true');
-    b.writeln('ProtectSystem=strict');
-    // The config file's directory too when it is another one: the server
-    // writes the file when the web page saves a setting.
-    b.writeln(
-      'ReadWritePaths=${c.dir}${c.configDir == c.dir ? '' : ' ${c.configDir}'}',
-    );
-  }
 
   b.writeln();
   b.writeln('[Install]');
@@ -213,13 +193,21 @@ String unitPath([String? configHome]) {
   return '$config/systemd/user/$unitName';
 }
 
-/// Decides who owns the server: with a unit on disk the console drives
-/// systemctl, and without one it supervises a child of its own. Never both —
-/// two processes writing one SQLite file is how a sync server corrupts itself,
-/// and neither of them would notice it had happened.
-bool serviceInstalled([String? configHome]) =>
-    (Platform.isLinux || configHome != null) &&
-    File(unitPath(configHome)).existsSync();
+/// Whether a user service is on disk: a Linux unit, the command's or the
+/// container's, or a macOS agent. Read straight off the disk, so the window
+/// knows at its first frame and asks the `service` command only about a
+/// service there is. Windows keeps it in the registry, so there the window
+/// learns at its first `service status`. See `SyncServer.managed`.
+bool serviceInstalled([String? configHome]) {
+  if (Platform.isLinux || configHome != null) {
+    return File(unitPath(configHome)).existsSync();
+  }
+  return Platform.isMacOS &&
+      File(
+        '${Platform.environment['HOME']}/Library/LaunchAgents/'
+        'sk.dataiza.summareader-sync.plist',
+      ).existsSync();
+}
 
 /// The installed unit's text, or empty when there is none.
 String installedUnit() {
@@ -239,6 +227,17 @@ Future<bool> serviceActive() async =>
     ])).exitCode ==
     0;
 
+/// The value of one `--name=` flag on a unit's ExecStart, or empty.
+String unitFlag(String unit, String name) {
+  for (final line in unit.split('\n')) {
+    final flag = line.indexOf('$name=');
+    if (line.startsWith('ExecStart=') && flag >= 0) {
+      return line.substring(flag + name.length + 1).split(' ').first;
+    }
+  }
+  return '';
+}
+
 /// The value of one quoted Environment= line, out of a unit's text.
 String unitEnv(String unit, String name) {
   for (final line in unit.split('\n')) {
@@ -253,17 +252,13 @@ String unitEnv(String unit, String name) {
 /// The address the installed unit serves on, so the console opens showing
 /// where the server actually is rather than its own default.
 String serviceBindIn(String unit) {
-  for (final line in unit.split('\n')) {
-    final flag = line.indexOf('--http=');
-    if (flag >= 0) return line.substring(flag + 7).split(' ').first;
-  }
+  final flag = unitFlag(unit, '--http');
+  if (flag.isNotEmpty) return flag;
   final host = unitEnv(unit, 'SYNC_BIND');
   if (host.isEmpty) return '';
   final port = unitEnv(unit, 'SYNC_PORT');
   return '$host:${port.isEmpty ? '8099' : port}';
 }
-
-String serviceBind() => serviceBindIn(installedUnit());
 
 /// Which of the two the installed unit runs, so the console reopens on the
 /// choice that was made rather than on the default.
@@ -299,19 +294,33 @@ String? unitServer({
   return null;
 }
 
-/// Writes the unit and enables it. Writing over an existing one is the update
-/// path: the bind address changed in the console has to reach the unit too, or
-/// the service comes back on the old one.
-Future<void> installService(ServiceConfig config) async {
-  // The binary unit runs the config file, so what it reads has to be there
-  // before it starts.
+/// Installs the service and starts it. Installing over an existing one is the
+/// update path: the bind address changed in the console has to reach the
+/// service too, or it comes back on the old one.
+///
+/// The binary's service is the [cli]'s to write; the container's unit is
+/// written here.
+Future<void> installService(ServiceConfig config, ServiceCli? cli) async {
   if (config.compose == null) {
+    // The service runs the config file, so what it reads has to be there
+    // before it starts.
     ensureConfig(
       config.configDir,
       addr: config.addr,
       dataDir: config.dir,
       tokens: config.tokens,
     );
+    if (cli == null) {
+      throw Exception(
+        'No summareader-sync binary to install the service with.',
+      );
+    }
+    await cli.install(
+      system: false,
+      config: configPath(config.configDir),
+      exe: config.exe.isEmpty ? null : config.exe,
+    );
+    return;
   }
   final path = File(unitPath());
   await path.parent.create(recursive: true);
@@ -348,7 +357,11 @@ void narrowSync(String path) {
   }
 }
 
-Future<void> uninstallService() async {
+/// Removes the service. Through the [cli] whenever there is one, which
+/// removes the container's unit as well; by hand only for a container unit on
+/// a machine with no server binary left to ask.
+Future<void> uninstallService(ServiceCli? cli) async {
+  if (cli != null) return cli.uninstall(system: false);
   // Disabled before removing: the enable symlink outlives the unit file and
   // leaves systemd complaining about it at every login.
   try {

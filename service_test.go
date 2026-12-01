@@ -42,6 +42,11 @@ func TestServiceUserUnit(t *testing.T) {
 	if strings.Contains(unit, "User=") {
 		t.Errorf("a user unit names a user:\n%s", unit)
 	}
+	// The tokens are in the config file. A unit an older window wrote carried
+	// them in Environment= lines, and installing over it must not keep any.
+	if strings.Contains(unit, "Environment=") {
+		t.Errorf("a user unit carries an environment:\n%s", unit)
+	}
 }
 
 // The window keeps the library somewhere other than the config file's

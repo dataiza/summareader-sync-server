@@ -19,6 +19,7 @@ import 'updates.dart';
 import 'second_launch.dart';
 import 'server.dart';
 import 'service.dart';
+import 'service_cli.dart';
 import 'tray.dart';
 
 /// The console: everything that has to talk to a process, a socket or systemd,
@@ -119,6 +120,10 @@ class _ConsoleScreenState extends State<ConsoleScreen>
   /// window rather than end the console.
   bool _tray = false;
 
+  /// An old unit being rewritten by the `service` command, which an
+  /// unattended start waits for rather than racing it.
+  Future<void> _migrated = Future.value();
+
   @override
   void initState() {
     super.initState();
@@ -131,6 +136,23 @@ class _ConsoleScreenState extends State<ConsoleScreen>
     final wantsAuto = readConfig(_dir)['autoUpdate'] == true;
 
     final exe = serverBinary();
+    final cli = exe == null ? null : ServiceCli(exe);
+
+    // A unit a console before 3.4 wrote carries the address, the library and
+    // both tokens itself, and runs no config file. Its settings go into the
+    // file now — before the tokens are read below, so the window holds what
+    // the running server holds — and the `service` command writes the unit
+    // afresh. On every launch that finds one, including one that only
+    // attaches to a server already running: waiting for a start or a switch
+    // would leave the tokens in a unit for as long as nobody touched either.
+    final unit = installedUnit();
+    if (oldUnit(unit)) {
+      _migrated = _migrate(
+        unit,
+        exe,
+        cli,
+      ).catchError((Object e) => _fail(e)).then((_) => _refresh());
+    }
 
     // A service installed on an earlier run owns the server, and its address
     // and tokens are on disk. Both are read back rather than starting from
@@ -138,7 +160,7 @@ class _ConsoleScreenState extends State<ConsoleScreen>
     // zero devices against a server full of them, which reads exactly like a
     // server nobody has paired with. A token in the config file beats both —
     // see [resolveTokens] — and every start writes what it holds there.
-    final installed = serviceInstalled() ? serviceBind() : '';
+    final installed = serviceInstalled() ? serviceBindIn(unit) : '';
     if (serviceInstalled()) {
       // A unit an older console wrote is readable by everybody on the machine
       // and holds the tokens. Narrowed on sight rather than at the next
@@ -151,10 +173,12 @@ class _ConsoleScreenState extends State<ConsoleScreen>
       dir: _dir,
       configDir: widget.configDir,
       httpFlag: widget.httpFlag,
-      tokens: resolveTokens(readConfig(widget.configDir), installedUnit()),
+      tokens: resolveTokens(readConfig(widget.configDir), unit),
       addr: installed.isEmpty ? widget.addr : installed,
+      cli: cli,
     );
-    _compose = exe == null ? null : composeFile(exe, _dir);
+    // The container unit is a systemd one, so Linux only.
+    _compose = exe == null || !Platform.isLinux ? null : composeFile(exe, _dir);
     _docker = serviceDocker();
     _name = (readConfig(widget.configDir)['name'] as String?) ?? '';
     _autostart = readConfig(widget.configDir)['autostart'] == true;
@@ -165,8 +189,8 @@ class _ConsoleScreenState extends State<ConsoleScreen>
       hosts: bindHosts(splitBind(_server.addr).$1, const []),
       linux: Platform.isLinux,
       serverBinary: exe,
-      managed: serviceInstalled(),
-      atLogin: serviceInstalled(),
+      managed: _server.managed,
+      atLogin: _server.managed,
       autostart: _autostart,
       docker: _docker,
       compose: _compose != null,
@@ -381,7 +405,7 @@ class _ConsoleScreenState extends State<ConsoleScreen>
         linux: Platform.isLinux,
         name: _name,
         serverBinary: _server.exe,
-        atLogin: serviceInstalled(),
+        atLogin: _server.managed,
         autostart: _autostart,
         // The unit is the truth once there is one; before that, whatever was
         // picked here.
@@ -414,25 +438,46 @@ class _ConsoleScreenState extends State<ConsoleScreen>
     setState(() => _state = _state.withError(error.toString()));
   }
 
+  /// The server binary a service runs, which is the `--exe` handed to the
+  /// `service` command. From an AppImage, one outside the image. Card 1011.
+  String? _unitExe(String? console) => unitServer(
+    console: console,
+    unit: installedUnit(),
+    image: _updatable,
+    outside: [
+      ?serverOnPath(),
+      '${Platform.environment['HOME']}/.local/bin/summareader-sync',
+    ],
+  );
+
+  static final _noneOutside = Exception(
+    'No summareader-sync outside this AppImage for the service to run. '
+    'Install it with scripts/install.sh, which puts it in ~/.local/bin.',
+  );
+
+  /// See initState. [console] is the binary the command is run from, [cli].
+  ///
+  /// Everything up to [migrateOldUnit]'s file write runs before this first
+  /// awaits, so the file holds the unit's tokens by the time initState reads
+  /// them; only the command itself is waited for.
+  Future<void> _migrate(String unit, String? console, ServiceCli? cli) async {
+    final exe = _unitExe(console);
+    if (cli == null || exe == null) {
+      throw cli == null
+          ? Exception(
+              'The service runs an older unit, and there is no '
+              'summareader-sync binary here to rewrite it with.',
+            )
+          : _noneOutside;
+    }
+    await migrateOldUnit(unit, configDir: widget.configDir, exe: exe, cli: cli);
+  }
+
   ServiceConfig _serviceConfig({String? addr, bool? docker}) {
     final compose = (docker ?? _docker) ? _compose : null;
-    // From an AppImage, the unit keeps a server outside the image. Card 1011.
-    final exe = unitServer(
-      console: _server.exe,
-      unit: installedUnit(),
-      image: _updatable,
-      outside: [
-        ?serverOnPath(),
-        '${Platform.environment['HOME']}/.local/bin/summareader-sync',
-      ],
-    );
+    final exe = _unitExe(_server.exe);
     // A container unit names no binary, so only the native one needs it.
-    if (exe == null && compose == null && _updatable) {
-      throw Exception(
-        'No summareader-sync outside this AppImage for the service to run. '
-        'Install it with scripts/install.sh, which puts it in ~/.local/bin.',
-      );
-    }
+    if (exe == null && compose == null && _updatable) throw _noneOutside;
     return ServiceConfig(
       exe: exe ?? '',
       addr: addr ?? _server.addr,
@@ -477,6 +522,7 @@ class _ConsoleScreenState extends State<ConsoleScreen>
   /// prerequisites and the already-running check live there rather than here:
   /// a window is the part of a program a test cannot look at.
   Future<void> _startUnasked() async {
+    await _migrated;
     try {
       final refusal = await autostart(
         exe: _server.exe,
@@ -514,13 +560,10 @@ class _ConsoleScreenState extends State<ConsoleScreen>
   }
 
   /// Rebinding is a restart, because a listening socket cannot be moved. The
-  /// address is written to the config file, and to the unit as well when there
-  /// is one — otherwise the address changes here and comes back the old one at
-  /// the next login, with nothing said.
-  ///
-  /// Both, not one: a unit an older console wrote passes --http, which beats
-  /// the file, so writing the file alone would leave the service on the old
-  /// address. A unit this console writes runs the file and nothing else.
+  /// address is written to the config file, and the service is installed
+  /// again when there is one — a container's unit carries the address itself,
+  /// so writing the file alone would bring it back on the old one at the next
+  /// login, with nothing said.
   /// Renames the server.
   ///
   /// Display only — the identity `/instance` answers with is generated and
@@ -538,8 +581,8 @@ class _ConsoleScreenState extends State<ConsoleScreen>
       await _server.stop();
       setState(() => _name = wanted);
       saveConfig(widget.configDir, {'name': wanted.isEmpty ? null : wanted});
-      if (serviceInstalled()) {
-        await installService(_serviceConfig());
+      if (_server.managed) {
+        await installService(_serviceConfig(), _server.cli);
       } else if (wasRunning) {
         await _server.start();
       }
@@ -557,11 +600,9 @@ class _ConsoleScreenState extends State<ConsoleScreen>
   /// The file does not move with it; that is the rule that stops a `dir`
   /// pointing anywhere from making the file that holds it unfindable.
   ///
-  /// Config first, then the unit, in that order. The unit passes `--dir`,
-  /// which beats the file, so writing the file alone would leave the service
-  /// on the old directory and writing the unit alone would lose the choice for
-  /// every launch that is not the service. `ReadWritePaths` moves with it too,
-  /// or systemd's hardening refuses the new path and the server fails at the
+  /// Config first, then the service, in that order: installed again from the
+  /// file, so a Linux unit's `ReadWritePaths` moves with the library, or
+  /// systemd's hardening refuses the new path and the server fails at the
   /// next login in a log nobody has open.
   ///
   /// **Nothing is copied and nothing is deleted.** An empty directory is a new
@@ -857,14 +898,15 @@ class _ConsoleScreenState extends State<ConsoleScreen>
           httpFlag: widget.httpFlag,
           tokens: _server.tokens,
           addr: _server.addr,
-        );
-        _compose = _server.exe == null
+          cli: _server.cli,
+        )..service = _server.service;
+        _compose = _server.exe == null || !Platform.isLinux
             ? null
             : composeFile(_server.exe!, wanted);
       });
 
-      if (serviceInstalled()) {
-        await installService(_serviceConfig());
+      if (_server.managed) {
+        await installService(_serviceConfig(), _server.cli);
       } else if (wasRunning) {
         await _server.start();
       }
@@ -881,8 +923,8 @@ class _ConsoleScreenState extends State<ConsoleScreen>
       await _server.stop();
       _server.addr = next;
       saveConfig(widget.configDir, {'http': next});
-      if (serviceInstalled()) {
-        await installService(_serviceConfig(addr: next));
+      if (_server.managed) {
+        await installService(_serviceConfig(addr: next), _server.cli);
       } else if (wasRunning) {
         await _server.start();
       }
@@ -898,9 +940,9 @@ class _ConsoleScreenState extends State<ConsoleScreen>
         // The console's own child lets go first: installing enables and starts
         // the unit, and the port and the database can only have one owner.
         await _server.stop();
-        await installService(_serviceConfig());
+        await installService(_serviceConfig(), _server.cli);
       } else {
-        await uninstallService();
+        await uninstallService(_server.cli);
       }
     } on Object catch (error) {
       _fail(error);
@@ -913,9 +955,9 @@ class _ConsoleScreenState extends State<ConsoleScreen>
   Future<void> _setRunAs(bool docker) async {
     _docker = docker;
     setState(() => _state = _state.withDocker(docker));
-    if (!serviceInstalled()) return;
+    if (!_server.managed) return;
     try {
-      await installService(_serviceConfig(docker: docker));
+      await installService(_serviceConfig(docker: docker), _server.cli);
     } on Object catch (error) {
       _fail(error);
     }
@@ -924,15 +966,17 @@ class _ConsoleScreenState extends State<ConsoleScreen>
 
   /// A new web page password. The server answers to it once it has
   /// restarted, so a server this window runs is restarted at once — the
-  /// child, or the user service, whose unit is rewritten first so it runs
-  /// the config file rather than tokens an older console put in the unit.
+  /// child, or the user service. A container's unit carries the tokens, so
+  /// it is rewritten first; any other service runs the config file.
   Future<void> _changePassword() async {
     try {
       await changePassword(
         _server,
         running: await _server.running,
         restart: () async {
-          if (_server.managed) await installService(_serviceConfig());
+          if (serviceDocker()) {
+            await installService(_serviceConfig(), _server.cli);
+          }
           await _server.stop();
           await _server.start();
         },
