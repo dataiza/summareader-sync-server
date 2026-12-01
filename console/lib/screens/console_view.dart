@@ -30,6 +30,7 @@ class ConsoleState {
     required this.addr,
     this.running = false,
     this.managed = false,
+    this.system = false,
     this.devices = 0,
     this.entries = 0,
     this.bytes = 0,
@@ -107,6 +108,10 @@ class ConsoleState {
   /// Whether a systemd unit exists, which makes systemd the owner of the
   /// server and this window a remote control for it.
   final bool managed;
+
+  /// Whether a system service runs the server, from boot. The window is then
+  /// its remote control: no Start or Stop, and the server's own settings.
+  final bool system;
 
   final int devices;
   final int entries;
@@ -207,6 +212,7 @@ class ConsoleState {
     addr: addr,
     running: running,
     managed: managed,
+    system: system,
     devices: devices,
     entries: entries,
     bytes: bytes,
@@ -278,6 +284,9 @@ class ConsoleView extends StatefulWidget {
     this.onLogout,
     this.onCopyPassword,
     this.onChangePassword,
+    this.onInstallSystem,
+    this.onUninstallSystem,
+    this.systemSettings,
     this.footer,
   });
 
@@ -330,6 +339,15 @@ class ConsoleView extends StatefulWidget {
   /// opens.
   final VoidCallback? onCopyPassword;
   final VoidCallback? onChangePassword;
+
+  /// Run from boot: each asks for administrator rights itself.
+  final VoidCallback? onInstallSystem;
+  final VoidCallback? onUninstallSystem;
+
+  /// A system service's settings, read from the server itself, in place of
+  /// the address section: that section changes a config file the service
+  /// does not read.
+  final Widget? systemSettings;
 
   /// Drawn after Devices on the main page, for whatever the host of this view
   /// has to add that the view cannot know about.
@@ -447,7 +465,10 @@ class _ConsoleViewState extends State<ConsoleView> {
     ...switch (_config == ConfigPage.program && !state.updatable
         ? ConfigPage.reached
         : _config) {
-      ConfigPage.reached => [_address()],
+      ConfigPage.reached => [widget.systemSettings ?? _address()],
+      // Nothing of the window's own while the system runs the server: one
+      // owner of the address at a time.
+      ConfigPage.starting when state.system => [_fromBoot()],
       ConfigPage.starting => [
         _withThisWindow(),
         // Without a tray the window is the server's only keeper, which is
@@ -467,6 +488,7 @@ class _ConsoleViewState extends State<ConsoleView> {
         // would install a service that cannot start. The headless install is
         // the answer there, and _thisProgram says so.
         if (!state.updatable) _atLogin(),
+        _fromBoot(),
       ],
       ConfigPage.program => [if (state.updatable) _thisProgram()],
     },
@@ -764,7 +786,10 @@ class _ConsoleViewState extends State<ConsoleView> {
                 // Which of the two is running it, said out loud: with a unit
                 // installed, Start and Stop drive systemctl, and somebody who does
                 // not know that has no way to find out.
-                if (state.managed) const Tag(label: 'systemd'),
+                if (state.system)
+                  const Tag(label: 'system service')
+                else if (state.managed)
+                  const Tag(label: 'systemd'),
               ],
             ),
             Text(state.countsLine, style: Ar.bodyStyle(13, color: Ar.dim(0.6))),
@@ -797,7 +822,8 @@ class _ConsoleViewState extends State<ConsoleView> {
             spacing: 10,
             runSpacing: 10,
             children: [
-              if (state.desktop)
+              // The system starts and stops a system service, not this window.
+              if (state.desktop && !state.system)
                 PrimaryButton(
                   label: state.running ? 'Stop' : 'Start',
                   icon: state.running
@@ -1096,6 +1122,31 @@ class _ConsoleViewState extends State<ConsoleView> {
             'keep the library or no address to listen on, nothing is started '
             'and this page says which. A server already running — a service, '
             'or another console — is left where it is.',
+      ),
+    ]),
+  );
+
+  /// A service of the machine, for a server nobody logs in to. Installed and
+  /// removed with administrator rights, which the system asks for.
+  Widget _fromBoot() => _section(
+    'Run from boot (advanced)',
+    'A service of this machine rather than of your account, started at boot. '
+        'This window then manages it like a server elsewhere.',
+    _card([
+      _row(
+        state.system ? 'Installed' : 'Run from boot',
+        PillButton(
+          label: state.system ? 'Uninstall' : 'Install…',
+          height: 34,
+          onTap: state.system
+              ? widget.onUninstallSystem
+              : widget.onInstallSystem,
+        ),
+        hint: state.system
+            ? 'Needs administrator rights. The library and its config file '
+                  'are kept where the service had them.'
+            : 'Needs administrator rights. The server will then run from '
+                  'boot, before anyone logs in.',
       ),
     ]),
   );

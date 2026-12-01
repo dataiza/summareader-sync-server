@@ -6,6 +6,7 @@ import 'package:summareader_sync_console/screens/format.dart';
 import 'package:summareader_sync_console/screens/pairing.dart';
 import 'package:summareader_sync_console/src/server.dart';
 import 'package:summareader_sync_console/src/service.dart';
+import 'package:summareader_sync_console/src/system_service.dart';
 
 // Card 713. The console runs on the server's own machine, reads the server's
 // certificate out of its data directory, shows its fingerprint, and pins its
@@ -113,6 +114,45 @@ void main() {
       expect(await server.overview(), isNull);
       expect(await server.rename('d', 'x'), 'could not reach the server');
       expect(requests, 0, reason: 'a request went over an unpinned connection');
+    });
+
+    test(
+      'a system service tells its certificate, and is told nothing',
+      () async {
+        // Trusted on first use: what it presents is learned, shown, and kept,
+        // and nothing is sent to it on the way.
+        expect(
+          await presentedFingerprint('https://127.0.0.1:${https.port}'),
+          _fixtureFingerprint,
+        );
+        expect(requests, 0);
+        expect(await presentedFingerprint('https://127.0.0.1:1'), isNull);
+      },
+    );
+
+    test('a system service is asked at its link, with its password', () async {
+      // The window's own directory has no certificate, and its address is
+      // somewhere else: everything goes by the link.
+      final server =
+          SyncServer(
+              exe: null,
+              dir: dir.path,
+              tokens: const Tokens(metrics: 'm', operator: 'o'),
+              addr: '127.0.0.1:1',
+              managedBy: () => false,
+            )
+            ..system = true
+            ..link = SystemLink(
+              address: 'https://127.0.0.1:${https.port}',
+              password: 'p',
+              fingerprint: _fixtureFingerprint,
+            );
+      expect(server.fingerprint, _fixtureFingerprint);
+      expect(await server.overview(), {'devices': <Object>[]});
+      expect(await server.metrics(), isNull);
+      // Not this window's to stop, nor to start.
+      await server.stop();
+      await expectLater(server.start(), throwsException);
     });
   });
 

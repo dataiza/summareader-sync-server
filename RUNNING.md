@@ -272,6 +272,7 @@ What it shows and what each control does:
 | **Start at login** | runs `summareader-sync service install --user` (below): a systemd user unit on Linux, a launchd agent on macOS, the Run key on Windows, so the server comes back after a reboot without the console. Unchecking runs `service uninstall --user`. A unit an older console wrote, with the tokens in it, is rewritten this way when the window opens, its address, data directory and tokens moved into the config file first. The container choice is Linux only, and the window still writes that unit itself |
 | **running** | what that unit runs: this binary, or `docker compose`. The container choice appears only when there is a `docker-compose.yml` next to the binary or beside the data directory |
 | **Start / Stop** | the server. With a unit installed this drives `systemctl --user`; without one it starts a child process |
+| **Run from boot (advanced)** | under *When it starts*: installs the [system service](#a-system-service-started-at-boot) with administrator rights, which the system asks for — pkexec on Linux, an administrator prompt on macOS and Windows. Asks for the address (`0.0.0.0:8099`) and whether to copy this library to it, and stops the window's own server first; a user service is removed once the system one runs. The password is shown once with *Copy*, and the window keeps the address, password and certificate fingerprint in `system-service.json`, readable by you alone, beside its config file. From then on the window manages that server like a remote one: its status, no *Start* or *Stop* (the system starts it at boot), and its own settings in place of *How it is reached*. A window that finds a system service without that file asks once for the address and password, and shows the certificate it is presented before keeping it. *Uninstall* asks for administrator rights too; the library is kept |
 | **Open dashboard** | PocketBase's admin interface, which is the real one — see [Administration](#administration) |
 | **Create first device** | with an empty server: makes the library and shows its token, as text and as a QR code, with a menu of which address to put in the code |
 | **Add a device** | with a library already there: explains that a device joins by scanning a code **in SummaReader**, and hands you the `/enroll` request |
@@ -496,6 +497,10 @@ certificate's fingerprint (`--password-out FILE` writes them as JSON instead,
 for the desktop window). `--copy-from DIR` copies an existing library, all but
 its config file, and is refused when the service already has one; the original
 is left where it was. Stop the server that uses it first.
+The desktop window does all of this from *Run from boot (advanced)*; see
+[The desktop console](#the-desktop-console). On Linux it hands pkexec a copy of
+the server in `~/.cache/summareader-sync/`, since root cannot read inside an
+AppImage.
 
 | | Library and config file | Binary | Runs as |
 |---|---|---|---|

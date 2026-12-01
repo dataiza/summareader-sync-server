@@ -1,9 +1,11 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' show AppExitResponse;
 
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
+import 'package:http/io_client.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../screens/addresses.dart';
@@ -11,6 +13,7 @@ import '../screens/api.dart';
 import '../screens/console_view.dart';
 import '../screens/device_dialogs.dart';
 import '../screens/pairing_dialogs.dart';
+import '../screens/settings_section.dart';
 import 'config.dart';
 import 'lan.dart';
 import 'desktop_entry.dart';
@@ -20,6 +23,7 @@ import 'second_launch.dart';
 import 'server.dart';
 import 'service.dart';
 import 'service_cli.dart';
+import 'system_service.dart';
 import 'tray.dart';
 
 /// The console: everything that has to talk to a process, a socket or systemd,
@@ -123,6 +127,15 @@ class _ConsoleScreenState extends State<ConsoleScreen>
   /// An old unit being rewritten by the `service` command, which an
   /// unattended start waits for rather than racing it.
   Future<void> _migrated = Future.value();
+
+  /// Whether a system service runs the server, asked once at launch, which an
+  /// unattended start waits for: the window must not start into its port.
+  Future<void> _systemChecked = Future.value();
+
+  /// The system service's settings, asked over its link. Rebuilt when the
+  /// link changes, because the section keeps the api it was built with.
+  ServerApi? _systemApi;
+  IOClient? _systemClient;
 
   @override
   void initState() {
@@ -269,6 +282,8 @@ class _ConsoleScreenState extends State<ConsoleScreen>
       );
     }
 
+    _systemChecked = _checkSystem();
+
     unawaited(_refresh());
     _poll.start();
 
@@ -283,6 +298,7 @@ class _ConsoleScreenState extends State<ConsoleScreen>
 
   @override
   void dispose() {
+    _systemClient?.close();
     _poll.stop();
     _soon?.cancel();
     _autoUpdateTimer?.cancel();
@@ -383,20 +399,31 @@ class _ConsoleScreenState extends State<ConsoleScreen>
       });
     }
 
+    // A system service gives no metrics to this window, and its library is
+    // not this window's directory: its counts are what its overview says.
+    final counted = _server.system ? overview : null;
+
     setState(() {
       _lan = lan;
       _state = ConsoleState(
         dir: _dir,
-        addr: _server.addr,
+        addr: _server.link?.authority ?? _server.addr,
         running: running,
         managed: _server.managed,
-        devices: metrics == null
-            ? _state.devices
-            : gauge(metrics, 'summareader_server_devices').round(),
-        entries: metrics == null
-            ? _state.entries
-            : gauge(metrics, 'summareader_server_log_entries').round(),
-        bytes: dirSize(_dir),
+        system: _server.system,
+        devices: metrics != null
+            ? gauge(metrics, 'summareader_server_devices').round()
+            : counted != null
+            ? devices!.length
+            : _state.devices,
+        entries: metrics != null
+            ? gauge(metrics, 'summareader_server_log_entries').round()
+            : counted != null
+            ? (counted['entries'] as num?)?.toInt() ?? 0
+            : _state.entries,
+        bytes: _server.system
+            ? (counted?['bytes'] as num?)?.toInt() ?? _state.bytes
+            : dirSize(_dir),
         statsAt: overview == null
             ? _state.statsAt
             : DateTime.tryParse(overview['computed_at'] as String? ?? ''),
@@ -436,6 +463,104 @@ class _ConsoleScreenState extends State<ConsoleScreen>
   void _fail(Object error) {
     if (!mounted) return;
     setState(() => _state = _state.withError(error.toString()));
+  }
+
+  /// Asks whether a system service runs the server, and when one does, makes
+  /// this window its remote control. A link the window does not have is asked
+  /// for once, as a dialog.
+  Future<void> _checkSystem() async {
+    final cli = _server.cli;
+    if (cli == null || !systemServiceOnDisk()) return;
+    try {
+      if (!(await cli.status(system: true)).installed) return;
+    } on Object {
+      // A binary from before system services, or one that could not say:
+      // nothing here is a system service's, as far as anybody can tell.
+      return;
+    }
+    if (!mounted) return;
+    _manageSystem(readSystemLink(widget.configDir));
+    if (_server.link == null) await _askForLink();
+  }
+
+  Future<void> _askForLink() async {
+    await WidgetsBinding.instance.endOfFrame;
+    if (!mounted) return;
+    final link = await askForSystemLink(context);
+    if (link == null || !mounted) return;
+    try {
+      saveSystemLink(widget.configDir, link);
+    } on Object catch (error) {
+      _fail(error);
+    }
+    _manageSystem(link);
+  }
+
+  /// Makes this window the system service's remote control at [link], or
+  /// with [system] false, the keeper of its own server again.
+  void _manageSystem(SystemLink? link, {bool system = true}) {
+    _systemClient?.close();
+    final client = system && link != null
+        ? IOClient(pinnedClient(link.fingerprint))
+        : null;
+    _server
+      ..system = system
+      ..link = client == null ? null : link;
+    _systemClient = client;
+    _systemApi = client == null
+        ? null
+        : ServerApi(client, Uri.parse(link!.address), link.password);
+    unawaited(_refresh());
+  }
+
+  /// A password the system service no longer answers to: the link is
+  /// forgotten and asked for again.
+  void _systemRefused() {
+    forgetSystemLink(widget.configDir);
+    _manageSystem(null);
+    unawaited(_askForLink());
+  }
+
+  /// Installs the system service, from the dialog's answers.
+  ///
+  /// The window's own server lets go first, a child or a user service: the
+  /// service takes the port, and a library is copied only from a server that
+  /// has stopped writing it. A user service is removed once the system one
+  /// runs, or it would come back at the next login into a port that is taken.
+  Future<void> _installSystem() async {
+    final exe = _server.exe;
+    if (exe == null) return;
+    final answer = await askToInstallSystemService(context);
+    if (answer == null || !mounted) return;
+    try {
+      await _server.stop();
+      final link = await installSystemService(
+        exe: exe,
+        configDir: widget.configDir,
+        http: answer.http,
+        copyFrom: answer.copy ? _dir : null,
+      );
+      if (_server.managed) await uninstallService(_server.cli);
+      _manageSystem(link);
+      if (mounted) setState(() => _state = _state.withError(null));
+      if (mounted) await showSystemPassword(context, link);
+    } on Object catch (error) {
+      _fail(error);
+    }
+    await _refresh();
+  }
+
+  Future<void> _uninstallSystem() async {
+    final exe = _server.exe;
+    if (exe == null) return;
+    try {
+      await uninstallSystemService(exe: exe, configDir: widget.configDir);
+      _manageSystem(null, system: false);
+      if (mounted) setState(() => _state = _state.withError(null));
+    } on Object catch (error) {
+      _fail(error);
+    }
+    await _refresh();
   }
 
   /// The server binary a service runs, which is the `--exe` handed to the
@@ -491,6 +616,7 @@ class _ConsoleScreenState extends State<ConsoleScreen>
   }
 
   Future<void> _toggle() async {
+    if (_server.system) return;
     try {
       if (await _server.running) {
         await _server.stop();
@@ -501,6 +627,8 @@ class _ConsoleScreenState extends State<ConsoleScreen>
         final refusal = await startRefusal(
           addr: _server.addr,
           healthy: _server.healthy,
+          systemAnswers: () =>
+              systemAnswers(readSystemLink(widget.configDir), _server.addr),
         );
         if (refusal != null) {
           _fail(refusal);
@@ -523,6 +651,9 @@ class _ConsoleScreenState extends State<ConsoleScreen>
   /// a window is the part of a program a test cannot look at.
   Future<void> _startUnasked() async {
     await _migrated;
+    await _systemChecked;
+    // The system starts a system service, at boot.
+    if (_server.system) return;
     try {
       final refusal = await autostart(
         exe: _server.exe,
@@ -532,7 +663,10 @@ class _ConsoleScreenState extends State<ConsoleScreen>
         // Never a second copy. `running` knows only about a unit or this
         // console's own child, so a server another console left up is found by
         // asking the address itself.
-        alreadyUp: () async => await _server.running || await _server.healthy(),
+        alreadyUp: () async =>
+            await _server.running ||
+            await _server.healthy() ||
+            await systemAnswers(readSystemLink(widget.configDir), _server.addr),
         start: _server.start,
       );
       if (refusal != null) _fail(refusal);
@@ -891,15 +1025,19 @@ class _ConsoleScreenState extends State<ConsoleScreen>
       saveConfig(widget.configDir, {'dir': wanted});
       setState(() {
         _dir = wanted;
-        _server = SyncServer(
-          exe: _server.exe,
-          dir: wanted,
-          configDir: widget.configDir,
-          httpFlag: widget.httpFlag,
-          tokens: _server.tokens,
-          addr: _server.addr,
-          cli: _server.cli,
-        )..service = _server.service;
+        _server =
+            SyncServer(
+                exe: _server.exe,
+                dir: wanted,
+                configDir: widget.configDir,
+                httpFlag: widget.httpFlag,
+                tokens: _server.tokens,
+                addr: _server.addr,
+                cli: _server.cli,
+              )
+              ..service = _server.service
+              ..system = _server.system
+              ..link = _server.link;
         _compose = _server.exe == null || !Platform.isLinux
             ? null
             : composeFile(_server.exe!, wanted);
@@ -973,6 +1111,7 @@ class _ConsoleScreenState extends State<ConsoleScreen>
       await changePassword(
         _server,
         running: await _server.running,
+        systemService: _server.system,
         restart: () async {
           if (serviceDocker()) {
             await installService(_serviceConfig(), _server.cli);
@@ -989,6 +1128,7 @@ class _ConsoleScreenState extends State<ConsoleScreen>
   }
 
   Future<void> _pair() async {
+    if (_server.system) return _pairWithSystem();
     if (_state.devices > 0) {
       // A code rather than a curl line to copy. It carries no key — the
       // server has never held one — so the dialog says which case it is for.
@@ -1030,6 +1170,36 @@ class _ConsoleScreenState extends State<ConsoleScreen>
     await _refresh();
   }
 
+  /// A code the system service draws, as its web page asks for one: it makes
+  /// the library when there is none yet.
+  Future<void> _pairWithSystem() async {
+    final (status, body) = await _server.pairing();
+    if (!mounted) return;
+    String? token;
+    try {
+      if (body?['payload'] case final String payload) {
+        token = switch (jsonDecode(payload)) {
+          {'device_token': final String token} => token,
+          _ => null,
+        };
+      }
+    } on FormatException {
+      // Said below, as a code that could not be read.
+    }
+    if (body == null || token == null) {
+      _fail(body?['error'] ?? 'The server said $status.');
+      return;
+    }
+    await showServerCode(
+      context,
+      server: body['server'] as String? ?? '',
+      token: token,
+      fingerprint: body['fingerprint'] as String?,
+      first: body['first'] == true,
+    );
+    await _refresh();
+  }
+
   Future<void> _renameDevice(PairedDevice device) => askRename(
     context,
     device,
@@ -1064,7 +1234,7 @@ class _ConsoleScreenState extends State<ConsoleScreen>
     onToggle: _toggle,
     onDashboard: () => launchUrl(
       Uri.parse(
-        '${_server.fingerprint == null ? 'http' : 'https'}://${_server.addr}/_/',
+        '${_server.link?.address ?? '${_server.fingerprint == null ? 'http' : 'https'}://${_server.addr}'}/_/',
       ),
     ),
     onPair: _pair,
@@ -1081,6 +1251,16 @@ class _ConsoleScreenState extends State<ConsoleScreen>
     onAutostart: _setAutostart,
     onCopyPassword: () => copySecret(_server.tokens.operator),
     onChangePassword: _changePassword,
+    onInstallSystem: _server.exe == null ? null : _installSystem,
+    onUninstallSystem: _server.exe == null ? null : _uninstallSystem,
+    systemSettings: switch (_systemApi) {
+      final api? => SettingsSection(
+        key: ObjectKey(api),
+        api: api,
+        onUnauthorized: _systemRefused,
+      ),
+      null => null,
+    },
     onRename: _renameDevice,
     onRevoke: _revokeDevice,
     onResume: _resumeDevice,
