@@ -3,7 +3,7 @@
 The version a release is tagged with is the one in `version.go`, and the
 release workflow refuses to publish without a section here that names it.
 
-## Unreleased
+## 3.5.0
 
 - The pairing QR code can be clicked, or reached with Tab and opened with Enter or Space, to show it large over the dialog, in the window and on the web page. A click anywhere or Escape closes it again.
 - In *Delete synced data*, Enter after typing the word deletes, and Tab moves from the field to the *Delete* button, which shows a focus ring and answers Enter and Space. The dialog no longer trips over its text field while closing.
