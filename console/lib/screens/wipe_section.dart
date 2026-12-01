@@ -151,8 +151,10 @@ class _WipeSectionState extends State<WipeSection> {
           mainAxisSize: MainAxisSize.min,
           children: [
             Text(
-              'This deletes every synced entry and picture on this server. It '
-              'cannot be undone.\n\nType delete to confirm.',
+              'This deletes everything on this server: every library, every '
+              'paired device and the recovery code. Each device keeps its own '
+              'library and must be connected again. It cannot be undone.'
+              '\n\nType delete to confirm.',
               style: Ar.bodyStyle(13.5, color: Ar.dim(0.7), height: 1.55),
             ),
             const SizedBox(height: 12),
@@ -195,11 +197,10 @@ class _WipeSectionState extends State<WipeSection> {
         ),
         const SizedBox(height: 4),
         Text(
-          'Empties the library on this server: every synced entry and '
-          'picture. Devices stay paired and keep their own copies, and each is '
-          'told the library was emptied. A device that still syncs uploads its '
-          'library again, so turn sync off on any device whose copy should not '
-          'come back.',
+          'Deletes everything on this server: every library, every paired '
+          'device and recovery code. Each device keeps its own library and '
+          'must be connected again, the first one with only the address, the '
+          'others with a code.',
           style: Ar.bodyStyle(13.5, color: Ar.dim(0.6), height: 1.5),
         ),
         const SizedBox(height: 14),

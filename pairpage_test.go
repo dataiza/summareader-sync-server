@@ -462,22 +462,11 @@ func TestOperatorWipeEmptiesTheLibraryAndKeepsTheDevices(t *testing.T) {
 	if n, _ := countForAccount(app, collEntries, first.AccountID); n != 0 {
 		t.Fatal("entries remain")
 	}
-	if _, err := app.FindRecordById(collDevices, first.DeviceID); err != nil {
-		t.Fatal("the device went with the data")
+	if _, err := app.FindRecordById(collDevices, first.DeviceID); err == nil {
+		t.Fatal("the device stayed")
 	}
-	if _, err := app.FindRecordById(collAccounts, first.AccountID); err != nil {
-		t.Fatal("the library itself went")
-	}
-	events := []*core.Record{}
-	if err := app.RecordQuery(collEvents).All(&events); err != nil {
-		t.Fatal(err)
-	}
-	told := false
-	for _, ev := range events {
-		told = told || (ev.GetString("kind") == eventWiped && ev.GetString("label") == operatorWipeName)
-	}
-	if !told {
-		t.Fatal("no wipe event for the devices to read")
+	if _, err := app.FindRecordById(collAccounts, first.AccountID); err == nil {
+		t.Fatal("the account stayed")
 	}
 }
 
