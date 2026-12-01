@@ -3,6 +3,10 @@
 The version a release is tagged with is the one in `version.go`, and the
 release workflow refuses to publish without a section here that names it.
 
+## Unreleased
+
+- **The page at `/` is now the console's own screens**, built for the browser: the server's status, pairing, the device list and *Delete synced data*, in place of the separate pairing page. `/pair` redirects there. The password is still the operator token, kept in that browser until *Log out* or the same idle logout (`pair_idle_minutes`). A new device is named "A new device" and renamed in the list. The page still loads nothing from anywhere but the server and registers no service worker. `GET /operator/devices` now also carries the overview's counts (`accounts`, `entries`, `blobs`, `bytes`, `computed_at`) beside `devices`. A server built without the page serves a short note at `/` saying how to build it.
+
 ## 3.2.0
 
 - Each device records which device enrolled it (`enrolled_by` in `/devices`). Nothing acts on it yet.

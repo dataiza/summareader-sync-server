@@ -73,43 +73,11 @@ func pairingCode(t *testing.T, app core.App, label string) pairingResponse {
 	return answer
 }
 
-func TestPairPageIsOffWithoutAToken(t *testing.T) {
-	app := emptyTestApp(t)
-	t.Setenv("SUMMAREADER_OPERATOR_TOKEN", "")
-	_, err := callPairing(t, app, handlePairPage, http.MethodGet, "h", "", "")
-	if apiStatus(err) != http.StatusNotFound {
-		t.Fatalf("got %v, want a 404", err)
-	}
-}
-
-func TestPairPageIsServedWithAToken(t *testing.T) {
-	app := emptyTestApp(t)
-	t.Setenv("SUMMAREADER_OPERATOR_TOKEN", "op")
-	recorder, err := callPairing(t, app, handlePairPage, http.MethodGet, "h", "", "")
-	if err != nil || !strings.Contains(recorder.Body.String(), "<html") {
-		t.Fatalf("page not served: %v", err)
-	}
-	if recorder.Header().Get("Cache-Control") != "no-store" {
-		t.Fatal("the page may be cached")
-	}
-	want := "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
-	if got := recorder.Header().Get("Content-Security-Policy"); got != want {
-		t.Fatalf("CSP = %q", got)
-	}
-}
-
-// The device table refreshes itself, and only while the page is in view.
-func TestPairPageRefreshesTheDevices(t *testing.T) {
-	if !strings.Contains(pairPage, `!document.hidden) loadDevices(); }, 5000)`) {
-		t.Fatal("the device table is not refreshed on a timer")
-	}
-}
-
 // The operator token must never cross plain HTTP (--insecure-http).
 func TestPairingRoutesRefusePlainHTTP(t *testing.T) {
 	app := emptyTestApp(t)
 	t.Setenv("SUMMAREADER_OPERATOR_TOKEN", "op")
-	for _, h := range []func(*core.RequestEvent) error{handlePairPage, handlePairingState, handlePairingCode} {
+	for _, h := range []func(*core.RequestEvent) error{handlePairingState, handlePairingCode} {
 		event := &core.RequestEvent{App: app}
 		event.Request = httptest.NewRequest(http.MethodPost, "/", strings.NewReader("{}"))
 		event.Request.Header.Set("Authorization", "Bearer op")

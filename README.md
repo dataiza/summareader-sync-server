@@ -239,7 +239,7 @@ docker compose logs -f
 ### Kubernetes
 
 The Helm chart is in `helm/summareader-sync/`. It serves everything, devices
-and the `/pair` page, at the one address, and can get a public certificate for
+and the web page, at the one address, and can get a public certificate for
 it from cert-manager. Values, the pod-security requirement and first pairing
 are in
 [RUNNING.md](RUNNING.md#kubernetes).

@@ -92,7 +92,9 @@ func main() {
 	})
 
 	app.OnServe().BindFunc(func(e *core.ServeEvent) error {
-		registerRoutes(e)
+		if err := registerRoutes(e); err != nil {
+			return err
+		}
 
 		// Which database this is, said out loud, once.
 		//
@@ -385,7 +387,7 @@ func xdgDataHome() string {
 // permanently and mean building a database twice, once per backend. Anything
 // the client needs beyond these five, it computes locally from what it has
 // already decrypted.
-func registerRoutes(e *core.ServeEvent) {
+func registerRoutes(e *core.ServeEvent) error {
 	// Not one of ours: PocketBase's own routes, kept to this machine. See
 	// lockdown.go. None of the routes below live under /api/ or /_/, so none
 	// of them is affected.
@@ -441,12 +443,16 @@ func registerRoutes(e *core.ServeEvent) {
 	e.Router.POST("/operator/wipe", handleOperatorWipe)
 	e.Router.GET("/operator/wipe", handleOperatorWipeProgress)
 
-	// Pairing from a browser where there is no console; see pairpage.go.
-	// The page: no auth of its own, off when no operator token is set.
-	e.Router.GET("/pair", handlePairPage)
-	// The bare address opens the same page. "{$}" makes it the root alone:
-	// a plain "/" would be the fallback for every path nothing else claims.
-	e.Router.GET("/{$}", handlePairPage)
+	// The web page, where there is no console; see webpage.go. Its files:
+	// no auth of their own, off when no operator token is set. "{$}" makes
+	// the root alone the page: a plain "/" would be the fallback for every
+	// path nothing else claims. A bundle that would take one of the routes
+	// here is refused, and the server with it.
+	if err := registerWebRoutes(e); err != nil {
+		return fmt.Errorf("web page: %w", err)
+	}
+	// The page's old address.
+	e.Router.GET("/pair", handlePairRedirect)
 	// Which button to show, and the fingerprint to compare with the log.
 	e.Router.GET("/operator/pairing", handlePairingState)
 	// The code itself: the first library, or a token into the one there is.
@@ -468,6 +474,7 @@ func registerRoutes(e *core.ServeEvent) {
 	// same rule: counts, names and timestamps, nothing about what is in an
 	// entry. See overview.go for why it is neither /metrics nor /devices.
 	e.Router.GET("/overview", handleOverview)
+	return nil
 }
 
 // authenticate resolves the caller's token, or says why it could not.
