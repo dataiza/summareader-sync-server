@@ -14,7 +14,7 @@ import (
 // otherwise be asked about.
 func TestServiceLinuxUnitReadBack(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
-	path, err := userUnitPath()
+	path, err := unitPath(false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -27,7 +27,7 @@ func TestServiceLinuxUnitReadBack(t *testing.T) {
 	if err := os.WriteFile(path, []byte(renderUserUnit("/opt/s", "/c/x.json", "/c")), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	exe, config, ok := installedUserUnit()
+	exe, config, ok := installedUnit(false)
 	if !ok || exe != "/opt/s" || config != "/c/x.json" {
 		t.Errorf("read back %q %q %v", exe, config, ok)
 	}

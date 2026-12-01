@@ -470,7 +470,46 @@ apps), started without a console window and needing no administrator rights. Ins
 binary inside a running AppImage is refused, because its mount is gone when it
 closes: pass `--exe` with a copy of the server outside it. On a NAS or any
 other box nobody logs in to, a Linux user service also needs
-`sudo loginctl enable-linger "$USER"`, below.
+`sudo loginctl enable-linger "$USER"`, below, or is better as a system
+service, next. Install prints the address and the web page's password, which
+it makes when the config file has none; the file keeps it.
+
+### A system service, started at boot
+
+For a machine the server should be on whoever is logged in, or nobody:
+
+```sh
+sudo summareader-sync service install --system                # installs, starts, prints the password
+sudo summareader-sync service install --system --copy-from ~/.local/share/summareader-sync
+summareader-sync service status --system                      # no administrator needed
+sudo summareader-sync service stop --system                   # and start
+sudo summareader-sync service uninstall --system              # the library and config file are kept
+```
+
+On Windows, run them from a terminal opened as administrator, without `sudo`.
+Install copies the server binary to a place of the service's own, so an
+AppImage or a home directory never backs it, and installing again replaces
+that copy. It listens on `0.0.0.0:8099` unless `--http` says otherwise, makes
+the web page's password and the metrics token when the config file has none,
+waits for the certificate, and prints the address, the password and the
+certificate's fingerprint (`--password-out FILE` writes them as JSON instead,
+for the desktop window). `--copy-from DIR` copies an existing library, all but
+its config file, and is refused when the service already has one; the original
+is left where it was. Stop the server that uses it first.
+
+| | Library and config file | Binary | Runs as |
+|---|---|---|---|
+| Linux | `/var/lib/summareader-sync/` | `/usr/local/lib/summareader-sync/summareader-sync` | `summareader-sync`, an account made for it; unit `/etc/systemd/system/summareader-sync.service` |
+| macOS | `/Library/Application Support/summareader-sync/` | `…/bin/summareader-sync` there | root; daemon `/Library/LaunchDaemons/sk.dataiza.summareader-sync.plist` |
+| Windows | `%ProgramData%\summareader-sync\`, readable by administrators only | `…\bin\summareader-sync.exe` there | LocalSystem; the service `SummaReaderSync` (*SummaReader Sync*), started automatically |
+
+The config file is `summareader-sync.json` in the library. To read the
+password again: `sudo cat /var/lib/summareader-sync/summareader-sync.json` on
+Linux, `sudo cat "/Library/Application Support/summareader-sync/summareader-sync.json"`
+on macOS, and on Windows `type %ProgramData%\summareader-sync\summareader-sync.json`
+as administrator. Its log: `journalctl -u summareader-sync` on Linux. The
+macOS daemon and the Windows service keep no log of their own yet; `status
+--system` says whether they run.
 
 From a copy of the repository the script does the same, and builds it first:
 
@@ -483,8 +522,7 @@ The console's "Start at login" switch runs the same `service install --user`,
 for somebody who has the binaries and not the repository. Either way it is a
 *user* service, on Linux under `~/.config/systemd/user`: this holds one person's ciphertext on one
 person's machine, and a unit there needs no root to install, inspect or remove.
-For a shared box, copy it to `/etc/systemd/system`, give it a `User=` and drop
-the `--user` flags.
+For a shared box, the system service above is the one to use.
 
 ```sh
 systemctl --user status summareader-sync

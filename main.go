@@ -65,6 +65,9 @@ func main() {
 	if len(os.Args) > 1 && os.Args[1] == "service" {
 		os.Exit(runServiceCommand(os.Args[1:]))
 	}
+	// Asked now, while nothing has started: started by the service manager,
+	// the server must answer it, or Windows ends the process as hung.
+	asWindowsService := runningAsWindowsService()
 
 	var err error
 	settings, err = resolveConfig(os.Args, os.Getenv)
@@ -275,7 +278,11 @@ func main() {
 		os.Args = append(os.Args, "--origins=none")
 	}
 
-	if err := app.Start(); err != nil {
+	start := app.Start
+	if asWindowsService {
+		start = func() error { return runWindowsService(app) }
+	}
+	if err := start(); err != nil {
 		log.Fatal(err)
 		os.Exit(1)
 	}

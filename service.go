@@ -4,17 +4,25 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"io/fs"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/spf13/cobra"
 )
 
-// The server as a service of the system it runs on: a systemd user unit on
-// Linux, a launchd agent on macOS, the user's Run key on Windows. The window's
-// "Start at login" is this command, and so is a NAS's one line in a shell.
+// The server as a service of the system it runs on. For one user (--user): a
+// systemd user unit on Linux, a launchd agent on macOS, the user's Run key on
+// Windows. For the machine (--system), started at boot whoever logs in: a
+// systemd system unit run by its own account, a launchd daemon, a Windows
+// service. The window's "Start at login" is this command, and so is a NAS's
+// one line in a shell.
 //
 // # Why this runs before PocketBase
 //
@@ -25,10 +33,13 @@ import (
 
 // The names each system knows the service by. The unit's is the one the
 // window has always written, so an existing install is this command's too.
+// The Windows service's name has no space in it, so `sc` and `net start` take
+// it unquoted; its display name is the Run key's.
 const (
 	serviceUnit    = "summareader-sync.service"
 	serviceLabel   = "sk.dataiza.summareader-sync"
 	serviceRunName = "SummaReader Sync"
+	serviceSCMName = "SummaReaderSync"
 )
 
 // serviceStatus is `service status --json`. Exe and config are what the
@@ -43,6 +54,14 @@ type serviceStatus struct {
 // The bind a user service gets when neither --http nor the file names one:
 // the window's address, rather than PocketBase's 8090.
 const defaultUserBind = "127.0.0.1:8099"
+
+// A system service exists for a NAS, which is reached from other machines
+// (Ruling 9).
+const defaultSystemBind = "0.0.0.0:8099"
+
+// What every --system command but status says to somebody who is not an
+// administrator, before the service manager says something less helpful.
+const adminMessage = "Run it as an administrator (sudo on Linux and macOS)."
 
 var errServiceUnsupported = errors.New("services are not supported on this system; run `serve` from its own service manager")
 
@@ -64,22 +83,42 @@ func serviceRoot() *cobra.Command {
 }
 
 func serviceCommand() *cobra.Command {
-	var user, asJSON bool
-	var http, config, exe string
+	var user, system, asJSON bool
+	var http, config, exe, copyFrom, passwordOut string
 
 	service := &cobra.Command{
 		Use:   "service",
-		Short: "Install, remove, start, stop or check the server as a service that starts at login",
+		Short: "Install, remove, start, stop or check the server as a service that starts at login or at boot",
 	}
 	service.PersistentFlags().BoolVar(&user, "user", false,
 		"a service of the user running this, started when they log in")
-	_ = service.MarkPersistentFlagRequired("user")
+	service.PersistentFlags().BoolVar(&system, "system", false,
+		"a service of the machine, started at boot (needs an administrator)")
+	service.MarkFlagsOneRequired("user", "system")
+	service.MarkFlagsMutuallyExclusive("user", "system")
+
+	// Every --system command but status changes the machine.
+	admin := func() error {
+		if system && !isAdmin() {
+			return errors.New(adminMessage)
+		}
+		return nil
+	}
 
 	install := &cobra.Command{
 		Use:   "install",
 		Short: "Install the service and start it; installing again updates it",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			if err := admin(); err != nil {
+				return err
+			}
+			if system {
+				return installSystem(cmd, http, exe, copyFrom, passwordOut, config)
+			}
+			if copyFrom != "" || passwordOut != "" {
+				return errors.New("--copy-from and --password-out are for --system")
+			}
 			exe, err := serviceExe(exe)
 			if err != nil {
 				return err
@@ -88,44 +127,70 @@ func serviceCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			dataDir, err := prepareUserInstall(config, http, os.Getenv)
+			// The service runs with no environment of ours, so a
+			// SUMMAREADER_DIR that chose the library here is written down.
+			cfg, err := prepareInstall(config, http, defaultUserBind, os.Getenv("SUMMAREADER_DIR"))
 			if err != nil {
 				return err
 			}
-			if err := installUserService(exe, config, dataDir); err != nil {
+			if err := installService(false, exe, config, cfg.Dir); err != nil {
 				return err
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "Installed and started: %s serve --config=%s\n", exe, config)
+			out := cmd.OutOrStdout()
+			fmt.Fprintf(out, "Installed and started: %s serve --config=%s\n", exe, config)
+			printPassword(out, serviceAddress(cfg.HTTP), cfg.OperatorToken, "")
 			return nil
 		},
 	}
 	install.Flags().StringVar(&http, "http", "",
-		"the address and port to serve, written to the config file (default: the file's, or "+defaultUserBind+")")
+		"the address and port to serve, written to the config file (default: the file's, or "+
+			defaultUserBind+"; "+defaultSystemBind+" for --system)")
 	install.Flags().StringVar(&config, "config", "",
-		"the config file the service runs (default: the one beside the default data directory)")
+		"the config file the service runs (default: the one beside the default data directory; fixed for --system)")
 	install.Flags().StringVar(&exe, "exe", "",
-		"the server binary the service runs (default: this one)")
+		"the server binary the service runs, or for --system copies to its own place (default: this one)")
+	install.Flags().StringVar(&copyFrom, "copy-from", "",
+		"--system: copy the library in this directory to the service's, which must not have one yet")
+	install.Flags().StringVar(&passwordOut, "password-out", "",
+		`--system: write {"address","password","fingerprint"} to this file instead of printing them`)
 
 	uninstall := &cobra.Command{
 		Use:   "uninstall",
 		Short: "Stop and remove the service; the library and config file are kept",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			if err := uninstallUserService(); err != nil {
+			if err := admin(); err != nil {
 				return err
 			}
-			fmt.Fprintln(cmd.OutOrStdout(), "Removed. The library and its config file are where they were.")
+			if err := uninstallService(system); err != nil {
+				return err
+			}
+			if system {
+				fmt.Fprintf(cmd.OutOrStdout(), "Removed. The library and its config file are kept in %s.\n", systemDataDir())
+			} else {
+				fmt.Fprintln(cmd.OutOrStdout(), "Removed. The library and its config file are where they were.")
+			}
 			return nil
 		},
 	}
 
 	start := &cobra.Command{
 		Use: "start", Short: "Start the installed service", Args: cobra.NoArgs,
-		RunE: func(*cobra.Command, []string) error { return startUserService() },
+		RunE: func(*cobra.Command, []string) error {
+			if err := admin(); err != nil {
+				return err
+			}
+			return startService(system)
+		},
 	}
 	stop := &cobra.Command{
-		Use: "stop", Short: "Stop the installed service until it is started or the next login", Args: cobra.NoArgs,
-		RunE: func(*cobra.Command, []string) error { return stopUserService() },
+		Use: "stop", Short: "Stop the installed service until it is started, the next login or the next boot", Args: cobra.NoArgs,
+		RunE: func(*cobra.Command, []string) error {
+			if err := admin(); err != nil {
+				return err
+			}
+			return stopService(system)
+		},
 	}
 
 	status := &cobra.Command{
@@ -133,7 +198,7 @@ func serviceCommand() *cobra.Command {
 		Short: "Say whether the service is installed and running, and what it runs",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			s, err := userServiceStatus()
+			s, err := serviceStatusOf(system)
 			if err != nil {
 				return err
 			}
@@ -157,6 +222,208 @@ func serviceCommand() *cobra.Command {
 
 	service.AddCommand(install, uninstall, start, stop, status)
 	return service
+}
+
+// installSystem is `install --system`: the library at the machine's place,
+// the binary copied beside it (Ruling 4), the service started, and then what
+// the web page needs to be reached and trusted.
+func installSystem(cmd *cobra.Command, http, exe, copyFrom, passwordOut, config string) error {
+	dataDir := systemDataDir()
+	if dataDir == "" {
+		return errServiceUnsupported
+	}
+	if want := filepath.Join(dataDir, configName); config != "" && config != want {
+		return fmt.Errorf("a system service's config file is %s; --config cannot move it", want)
+	}
+	config = filepath.Join(dataDir, configName)
+	exe, err := serviceExe(exe)
+	if err != nil {
+		return err
+	}
+	// Made and closed to other users before the password is written in it.
+	if err := os.MkdirAll(dataDir, 0o700); err != nil {
+		return err
+	}
+	if err := protectDirectory(dataDir); err != nil {
+		return err
+	}
+	if copyFrom != "" {
+		if err := copyLibrary(copyFrom, dataDir); err != nil {
+			return err
+		}
+	}
+	cfg, err := prepareInstall(config, http, defaultSystemBind, dataDir)
+	if err != nil {
+		return err
+	}
+	if err := installService(true, exe, config, cfg.Dir); err != nil {
+		return err
+	}
+	certPath := filepath.Join(cfg.Dir, certFile)
+	if cfg.TLSCert != "" {
+		certPath = cfg.TLSCert
+	}
+	fp, err := waitForCertificate(certPath, 30*time.Second)
+	if err != nil {
+		return err
+	}
+	address := serviceAddress(cfg.HTTP)
+	if passwordOut != "" {
+		return writePasswordFile(passwordOut, address, cfg.OperatorToken, fp)
+	}
+	out := cmd.OutOrStdout()
+	fmt.Fprintf(out, "Installed and started: %s serve --config=%s\n", systemBinary(), config)
+	printPassword(out, address, cfg.OperatorToken, fp)
+	fmt.Fprintf(out, "To read the password again: sudo cat %s\n", config)
+	return nil
+}
+
+// printPassword says how to reach the web page. The password is printed on
+// the terminal of whoever just installed the server, which is theirs.
+func printPassword(out io.Writer, address, password, fingerprint string) {
+	fmt.Fprintf(out, "Address: %s\n", address)
+	fmt.Fprintf(out, "Web page password: %s\n", password)
+	if fingerprint != "" {
+		fmt.Fprintf(out, "Certificate fingerprint (SHA-256): %s\n", displayFingerprint(fingerprint))
+	}
+}
+
+// writePasswordFile is --password-out: for the window, which ran the install
+// elevated and cannot read the config file it wrote. Removed first and then
+// made exclusively, so that a link planted at the path is never written
+// through; handed to whoever asked sudo or pkexec, so that they can read it.
+//
+// The fingerprint is the lowercase hex /operator/pairing reports and the
+// window pins, not the pairs printed for a person.
+func writePasswordFile(path, address, password, fingerprint string) error {
+	encoded, err := json.Marshal(struct {
+		Address     string `json:"address"`
+		Password    string `json:"password"`
+		Fingerprint string `json:"fingerprint"`
+	}{address, password, fingerprint})
+	if err != nil {
+		return err
+	}
+	if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return err
+	}
+	_, err = f.Write(append(encoded, '\n'))
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		return err
+	}
+	for _, name := range []string{"SUDO_UID", "PKEXEC_UID"} {
+		if uid, err := strconv.Atoi(os.Getenv(name)); err == nil {
+			return os.Chown(path, uid, -1)
+		}
+	}
+	return nil
+}
+
+// serviceAddress is where the web page is, from the address the server binds:
+// this machine, when it binds every address.
+func serviceAddress(bind string) string {
+	host, port, err := net.SplitHostPort(bind)
+	if err != nil {
+		return "https://" + bind
+	}
+	if ip := net.ParseIP(host); host == "" || (ip != nil && ip.IsUnspecified()) {
+		host = "127.0.0.1"
+	}
+	return "https://" + net.JoinHostPort(host, port)
+}
+
+// waitForCertificate is the fingerprint of the certificate the service
+// serves, once the service has made it: at its first start, a moment after
+// the service manager says it started.
+func waitForCertificate(path string, limit time.Duration) (string, error) {
+	deadline := time.Now().Add(limit)
+	for {
+		fp, err := fingerprintOfFile(path)
+		if err == nil {
+			return fp, nil
+		}
+		if time.Now().After(deadline) {
+			return "", fmt.Errorf("the service started, but %s did not appear in %s; "+
+				"see whether it is running with `summareader-sync service status --system`", path, limit)
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+}
+
+// copyLibrary is --copy-from (Ruling 5): the whole directory, except its
+// config file, because the service has its own. A copy, so the original is
+// still there if anything goes wrong, and never over a library that already
+// exists, so nothing anybody has is replaced.
+func copyLibrary(from, to string) error {
+	if _, err := os.Stat(filepath.Join(to, "data.db")); err == nil {
+		return fmt.Errorf("%s already has a library (data.db); nothing was copied", to)
+	}
+	if info, err := os.Stat(from); err != nil || !info.IsDir() {
+		return fmt.Errorf("--copy-from %s: not a directory", from)
+	}
+	return filepath.WalkDir(from, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(from, path)
+		if err != nil {
+			return err
+		}
+		target := filepath.Join(to, rel)
+		switch {
+		case d.IsDir():
+			return os.MkdirAll(target, 0o700)
+		case rel == configName || !d.Type().IsRegular():
+			return nil
+		}
+		return copyFile(path, target, 0o600)
+	})
+}
+
+// copyBinary puts the server where a system service runs it from (Ruling 4).
+// Beside the target and renamed over it, so a running copy keeps its file
+// and the next start gets the new one.
+func copyBinary(from, to string) error {
+	if a, err := os.Stat(from); err == nil {
+		if b, err := os.Stat(to); err == nil && os.SameFile(a, b) {
+			return nil
+		}
+	}
+	if err := os.MkdirAll(filepath.Dir(to), 0o755); err != nil {
+		return err
+	}
+	tmp := to + ".new"
+	if err := copyFile(from, tmp, 0o755); err != nil {
+		return err
+	}
+	return os.Rename(tmp, to)
+}
+
+func copyFile(from, to string, mode os.FileMode) error {
+	src, err := os.Open(from)
+	if err != nil {
+		return err
+	}
+	defer src.Close()
+	dst, err := os.OpenFile(to, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, mode)
+	if err != nil {
+		return err
+	}
+	if _, err := io.Copy(dst, src); err != nil {
+		dst.Close()
+		return err
+	}
+	if err := dst.Close(); err != nil {
+		return err
+	}
+	return os.Chmod(to, mode)
 }
 
 // serviceExe is the binary a service will run: the one given, or this one
@@ -193,10 +460,10 @@ func serviceExe(given string) (string, error) {
 	return exe, nil
 }
 
-// serviceConfig is the config file a service will run: the one given, or the
-// one `serve` would find from this shell. That honours SUMMAREADER_CONFIG and
-// SUMMAREADER_DIR, which the service itself will not have; prepareUserInstall
-// writes down what the second one decided.
+// serviceConfig is the config file a user service will run: the one given,
+// or the one `serve` would find from this shell. That honours
+// SUMMAREADER_CONFIG and SUMMAREADER_DIR, which the service itself will not
+// have; prepareInstall writes down what the second one decided.
 func serviceConfig(given string) (string, error) {
 	config := given
 	if config == "" {
@@ -208,52 +475,62 @@ func serviceConfig(given string) (string, error) {
 	return filepath.Abs(config)
 }
 
-// prepareUserInstall gets the config file and the directories ready for a
-// service, and returns the data directory the server will open.
+// prepareInstall gets the config file and the directories ready for a
+// service, and returns the file as the service will read it, with Dir the
+// data directory the server will open.
 //
-// The service runs with no environment of ours, so a SUMMAREADER_DIR that
-// chose the library here is written into the file as `dir`, or the service
-// would open the default library instead. The address is written when given,
-// or when the file has none (Ruling 9).
+// dir is written as the file's `dir` when the file has none: a user's
+// SUMMAREADER_DIR, or a system service's place, which is no user's default.
+// The address is written when given, or bind when the file has none (Ruling
+// 9). The two passwords are made where the file has none: installed from a
+// shell, nobody else will set the web page's, and the page is off without it.
 //
 // Both directories are made now: systemd's ReadWritePaths= refuses to start a
 // unit naming one that does not exist, and the failure says only NAMESPACE.
-func prepareUserInstall(config, http string, getenv env) (string, error) {
+func prepareInstall(config, http, bind, dir string) (Config, error) {
 	cfg, err := loadConfig(config)
 	if err != nil {
-		return "", err
+		return cfg, err
 	}
 	updates := map[string]any{}
 	if http == "" && cfg.HTTP == "" {
-		http = defaultUserBind
+		http = bind
 	}
 	if http != "" {
 		if _, why := validConfigValue("http", http); why != "" {
-			return "", errors.New("--http: " + why)
+			return cfg, errors.New("--http: " + why)
 		}
-		updates["http"] = http
+		cfg.HTTP, updates["http"] = http, http
 	}
-	if dir := getenv("SUMMAREADER_DIR"); dir != "" && cfg.Dir == "" {
+	if dir != "" && cfg.Dir == "" {
 		if cfg.Dir, err = filepath.Abs(dir); err != nil {
-			return "", err
+			return cfg, err
 		}
 		updates["dir"] = cfg.Dir
 	}
-	if len(updates) > 0 {
-		if err := saveConfig(config, updates); err != nil {
-			return "", err
+	for key, token := range map[string]*string{
+		"operator_token": &cfg.OperatorToken,
+		"metrics_token":  &cfg.MetricsToken,
+	} {
+		if *token == "" {
+			if *token, err = newToken(); err != nil {
+				return cfg, err
+			}
+			updates[key] = *token
 		}
 	}
-	dataDir := cfg.Dir
-	if dataDir == "" {
-		dataDir = defaultDataDir()
+	if err := saveConfig(config, updates); err != nil {
+		return cfg, err
 	}
-	for _, dir := range []string{dataDir, filepath.Dir(config)} {
-		if err := os.MkdirAll(dir, 0o700); err != nil {
-			return "", err
+	if cfg.Dir == "" {
+		cfg.Dir = defaultDataDir()
+	}
+	for _, d := range []string{cfg.Dir, filepath.Dir(config)} {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			return cfg, err
 		}
 	}
-	return dataDir, nil
+	return cfg, nil
 }
 
 // runTool runs a service manager's command and, when it fails, says what the

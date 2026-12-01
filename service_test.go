@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"encoding/xml"
 	"os"
 	"path/filepath"
@@ -82,6 +83,8 @@ func TestServiceSystemUnit(t *testing.T) {
 		"User=summareader-sync\n",
 		"ReadWritePaths=/var/lib/summareader-sync\n",
 		"WantedBy=multi-user.target\n",
+		"ExecStart=/usr/local/lib/summareader-sync/summareader-sync serve " +
+			"--config=/var/lib/summareader-sync/summareader-sync.json\n",
 	} {
 		if !strings.Contains(unit, want) {
 			t.Errorf("unit lacks %q:\n%s", want, unit)
@@ -113,6 +116,22 @@ func TestServicePlist(t *testing.T) {
 	}
 	if values["LimitLoadToSessionType"] != "Aqua" {
 		t.Errorf("LimitLoadToSessionType = %#v", values["LimitLoadToSessionType"])
+	}
+}
+
+// A daemon has no login session to be limited to, and launchd refuses to
+// load one that asks for Aqua into the system domain.
+func TestServiceDaemonPlist(t *testing.T) {
+	text := renderPlist(serviceLabel, "/s", "/x.json", false)
+	if strings.Contains(text, "LimitLoadToSessionType") {
+		t.Errorf("a daemon is limited to a session:\n%s", text)
+	}
+	values, err := plistValues(text)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if values["RunAtLoad"] != true || values["KeepAlive"] != true {
+		t.Errorf("RunAtLoad %#v, KeepAlive %#v", values["RunAtLoad"], values["KeepAlive"])
 	}
 }
 
@@ -188,12 +207,12 @@ func TestServicePrepareMakesDirectories(t *testing.T) {
 	if err := saveConfig(config, map[string]any{"dir": data, "http": "0.0.0.0:1"}); err != nil {
 		t.Fatal(err)
 	}
-	got, err := prepareUserInstall(config, "", func(string) string { return "" })
+	got, err := prepareInstall(config, "", defaultUserBind, "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got != data {
-		t.Errorf("data dir = %s", got)
+	if got.Dir != data {
+		t.Errorf("data dir = %s", got.Dir)
 	}
 	if info, err := os.Stat(data); err != nil || !info.IsDir() {
 		t.Errorf("data dir not made: %v", err)
@@ -209,21 +228,151 @@ func TestServicePrepareWritesEnvironmentDir(t *testing.T) {
 	root := t.TempDir()
 	data := filepath.Join(root, "lib")
 	config := filepath.Join(data, configName)
-	getenv := func(k string) string {
-		if k == "SUMMAREADER_DIR" {
-			return data
-		}
-		return ""
-	}
-	got, err := prepareUserInstall(config, "", getenv)
+	got, err := prepareInstall(config, "", defaultUserBind, data)
 	if err != nil {
 		t.Fatal(err)
 	}
 	cfg, _ := loadConfig(config)
-	if got != data || cfg.Dir != data || cfg.HTTP != defaultUserBind {
-		t.Errorf("data dir %s, file dir %q, http %q", got, cfg.Dir, cfg.HTTP)
+	if got.Dir != data || cfg.Dir != data || cfg.HTTP != defaultUserBind {
+		t.Errorf("data dir %s, file dir %q, http %q", got.Dir, cfg.Dir, cfg.HTTP)
 	}
-	if _, err := prepareUserInstall(config, "nope", getenv); err == nil {
+	if _, err := prepareInstall(config, "nope", defaultUserBind, data); err == nil {
 		t.Error("a bad --http was accepted")
+	}
+}
+
+// A server installed from a shell has nobody to have set a password for its
+// web page, so install makes one; one already there is the one people have.
+func TestServicePrepareWritesTokens(t *testing.T) {
+	config := filepath.Join(t.TempDir(), configName)
+	if err := saveConfig(config, map[string]any{"operator_token": "kept"}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := prepareInstall(config, "", defaultSystemBind, filepath.Dir(config))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg, _ := loadConfig(config)
+	if cfg.OperatorToken != "kept" || got.OperatorToken != "kept" {
+		t.Errorf("operator token %q, returned %q", cfg.OperatorToken, got.OperatorToken)
+	}
+	if len(cfg.MetricsToken) < 40 || cfg.MetricsToken != got.MetricsToken {
+		t.Errorf("metrics token %q, returned %q", cfg.MetricsToken, got.MetricsToken)
+	}
+	if cfg.HTTP != defaultSystemBind {
+		t.Errorf("http = %q", cfg.HTTP)
+	}
+	if info, _ := os.Stat(config); info.Mode().Perm() != 0o600 {
+		t.Errorf("config mode %v", info.Mode().Perm())
+	}
+}
+
+// Ruling 5: a copy, and never over a library that is already there.
+func TestServiceCopyFromRefusesExistingLibrary(t *testing.T) {
+	from, to := t.TempDir(), t.TempDir()
+	for _, name := range []string{"data.db", "tls-cert.pem"} {
+		if err := os.WriteFile(filepath.Join(from, name), []byte("from"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(to, "data.db"), []byte("to"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := copyLibrary(from, to); err == nil {
+		t.Fatal("copied over an existing library")
+	}
+	if raw, _ := os.ReadFile(filepath.Join(to, "data.db")); string(raw) != "to" {
+		t.Errorf("data.db became %q", raw)
+	}
+	if _, err := os.Stat(filepath.Join(to, "tls-cert.pem")); !os.IsNotExist(err) {
+		t.Errorf("something was copied: %v", err)
+	}
+}
+
+func TestServiceCopyFrom(t *testing.T) {
+	from, to := t.TempDir(), filepath.Join(t.TempDir(), "new")
+	for name, body := range map[string]string{
+		"data.db": "db", configName: "{}", "storage/a/b": "blob",
+	} {
+		path := filepath.Join(from, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := copyLibrary(from, to); err != nil {
+		t.Fatal(err)
+	}
+	for name, want := range map[string]string{"data.db": "db", "storage/a/b": "blob"} {
+		if raw, _ := os.ReadFile(filepath.Join(to, filepath.FromSlash(name))); string(raw) != want {
+			t.Errorf("%s = %q", name, raw)
+		}
+	}
+	// The service has its own config file, at its own place.
+	if _, err := os.Stat(filepath.Join(to, configName)); !os.IsNotExist(err) {
+		t.Errorf("the config file was copied: %v", err)
+	}
+}
+
+// What the window reads back after an elevated install: three keys, and a
+// file only its owner can read, since one of them is the page's password.
+func TestServicePasswordOut(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "out.json")
+	if err := os.WriteFile(path, []byte("stale"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := writePasswordFile(path, "https://127.0.0.1:8099", "pw", "ab12"); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got map[string]string
+	if err := json.Unmarshal(raw, &got); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{"address": "https://127.0.0.1:8099", "password": "pw", "fingerprint": "ab12"}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("got %v", got)
+	}
+	if runtime.GOOS != "windows" {
+		if info, _ := os.Stat(path); info.Mode().Perm() != 0o600 {
+			t.Errorf("mode %v", info.Mode().Perm())
+		}
+	}
+}
+
+func TestServiceSystemNeedsAdministrator(t *testing.T) {
+	if isAdmin() {
+		t.Skip("running as an administrator")
+	}
+	for _, what := range []string{"install", "uninstall", "start", "stop"} {
+		_, err := runService(t, "service", what, "--system")
+		if err == nil || err.Error() != adminMessage {
+			t.Errorf("%s: err = %v", what, err)
+		}
+	}
+}
+
+func TestServiceUserOrSystem(t *testing.T) {
+	if _, err := runService(t, "service", "status", "--user", "--system"); err == nil {
+		t.Fatal("status with both --user and --system ran")
+	}
+}
+
+func TestServiceAddress(t *testing.T) {
+	for bind, want := range map[string]string{
+		"0.0.0.0:8099":   "https://127.0.0.1:8099",
+		":8099":          "https://127.0.0.1:8099",
+		"[::]:8099":      "https://127.0.0.1:8099",
+		"192.0.2.7:9":    "https://192.0.2.7:9",
+		"127.0.0.1:8099": "https://127.0.0.1:8099",
+	} {
+		if got := serviceAddress(bind); got != want {
+			t.Errorf("%s: got %s, want %s", bind, got, want)
+		}
 	}
 }

@@ -6,15 +6,267 @@ import (
 	"encoding/base64"
 	"encoding/binary"
 	"errors"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
+	"time"
 	"unicode/utf16"
 
 	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/registry"
+	"golang.org/x/sys/windows/svc"
+	"golang.org/x/sys/windows/svc/mgr"
 )
+
+// A user's service is the Run key; the machine's is a Windows service, run
+// as LocalSystem (Ruling 3) from its own copy of the binary (Ruling 4).
+
+func installService(system bool, exe, config, dataDir string) error {
+	if system {
+		return installSystemService(exe, config, dataDir)
+	}
+	return installUserService(exe, config)
+}
+
+func uninstallService(system bool) error {
+	if system {
+		return uninstallSystemService()
+	}
+	return uninstallUserService()
+}
+
+func startService(system bool) error {
+	if system {
+		return startSystemService()
+	}
+	return startUserService()
+}
+
+func stopService(system bool) error {
+	if system {
+		return stopSystemService()
+	}
+	return stopUserService()
+}
+
+func serviceStatusOf(system bool) (serviceStatus, error) {
+	if system {
+		return systemServiceStatus()
+	}
+	return userServiceStatus()
+}
+
+// isAdmin is whether this process may change services: elevated, which an
+// administrator's process is not until they say so.
+func isAdmin() bool { return windows.GetCurrentProcessToken().IsElevated() }
+
+func systemDataDir() string {
+	dir, err := windows.KnownFolderPath(windows.FOLDERID_ProgramData, 0)
+	if err != nil {
+		dir = os.Getenv("ProgramData")
+	}
+	return filepath.Join(dir, "summareader-sync")
+}
+
+func systemBinary() string { return filepath.Join(systemDataDir(), "bin", "summareader-sync.exe") }
+
+// installSystemService creates the service, or updates the one there is.
+// Stopped first and waited for, because Windows will not replace a binary
+// that is running.
+func installSystemService(exe, config, _ string) error {
+	m, err := mgr.Connect()
+	if err != nil {
+		return err
+	}
+	defer m.Disconnect()
+	s, err := m.OpenService(serviceSCMName)
+	if err == nil {
+		defer s.Close()
+		if err := stopAndWait(s); err != nil {
+			return err
+		}
+	}
+	if err := copyBinary(exe, systemBinary()); err != nil {
+		return err
+	}
+	args := []string{"serve", "--config=" + config}
+	if s == nil {
+		s, err = m.CreateService(serviceSCMName, systemBinary(), mgr.Config{
+			DisplayName: serviceRunName,
+			Description: "Keeps SummaReader libraries in step across devices.",
+			StartType:   mgr.StartAutomatic,
+		}, args...)
+		if err != nil {
+			return err
+		}
+		defer s.Close()
+	} else {
+		c, err := s.Config()
+		if err != nil {
+			return err
+		}
+		c.BinaryPathName = syscall.EscapeArg(systemBinary())
+		for _, a := range args {
+			c.BinaryPathName += " " + syscall.EscapeArg(a)
+		}
+		c.DisplayName, c.StartType = serviceRunName, mgr.StartAutomatic
+		if err := s.UpdateConfig(c); err != nil {
+			return err
+		}
+	}
+	// Started again after a crash, as the unit's Restart=on-failure and the
+	// daemon's KeepAlive do; the count starts over after a day.
+	if err := s.SetRecoveryActions([]mgr.RecoveryAction{
+		{Type: mgr.ServiceRestart, Delay: 5 * time.Second},
+	}, 24*60*60); err != nil {
+		return err
+	}
+	return s.Start()
+}
+
+// protectDirectory leaves the library to LocalSystem and administrators.
+// ProgramData lets every user read what is in it, and the config file holds
+// the web page's password, the database every device's token hash.
+func protectDirectory(dir string) error {
+	sd, err := windows.SecurityDescriptorFromString("D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)")
+	if err != nil {
+		return err
+	}
+	dacl, _, err := sd.DACL()
+	if err != nil {
+		return err
+	}
+	return windows.SetNamedSecurityInfo(dir, windows.SE_FILE_OBJECT,
+		windows.DACL_SECURITY_INFORMATION|windows.PROTECTED_DACL_SECURITY_INFORMATION,
+		nil, nil, dacl, nil)
+}
+
+// stopAndWait asks the service to stop and waits until it has, or 30
+// seconds; stopped already is done.
+func stopAndWait(s *mgr.Service) error {
+	status, err := s.Query()
+	if err != nil {
+		return err
+	}
+	if status.State != svc.Stopped {
+		if _, err := s.Control(svc.Stop); err != nil &&
+			!errors.Is(err, windows.ERROR_SERVICE_NOT_ACTIVE) {
+			return err
+		}
+	}
+	for deadline := time.Now().Add(30 * time.Second); status.State != svc.Stopped; {
+		if time.Now().After(deadline) {
+			return errors.New(serviceSCMName + " did not stop within 30 seconds")
+		}
+		time.Sleep(300 * time.Millisecond)
+		if status, err = s.Query(); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// openSystemService is the installed service, or nil when there is none.
+func openSystemService() (*mgr.Mgr, *mgr.Service, error) {
+	m, err := mgr.Connect()
+	if err != nil {
+		return nil, nil, err
+	}
+	s, err := m.OpenService(serviceSCMName)
+	if errors.Is(err, windows.ERROR_SERVICE_DOES_NOT_EXIST) {
+		return m, nil, nil
+	}
+	if err != nil {
+		m.Disconnect()
+		return nil, nil, err
+	}
+	return m, s, nil
+}
+
+func uninstallSystemService() error {
+	m, s, err := openSystemService()
+	if err != nil {
+		return err
+	}
+	defer m.Disconnect()
+	if s == nil {
+		return nil
+	}
+	defer s.Close()
+	if err := stopAndWait(s); err != nil {
+		return err
+	}
+	if err := s.Delete(); err != nil {
+		return err
+	}
+	// The binary was only ever the service's; the library around it stays.
+	return os.RemoveAll(filepath.Dir(systemBinary()))
+}
+
+func startSystemService() error {
+	m, s, err := openSystemService()
+	if err != nil {
+		return err
+	}
+	defer m.Disconnect()
+	if s == nil {
+		return errors.New("not installed: run `service install --system` first")
+	}
+	defer s.Close()
+	if err := s.Start(); err != nil && !errors.Is(err, windows.ERROR_SERVICE_ALREADY_RUNNING) {
+		return err
+	}
+	return nil
+}
+
+func stopSystemService() error {
+	m, s, err := openSystemService()
+	if err != nil {
+		return err
+	}
+	defer m.Disconnect()
+	if s == nil {
+		return nil
+	}
+	defer s.Close()
+	return stopAndWait(s)
+}
+
+// systemServiceStatus asks for no more than reading takes, which mgr's own
+// Connect and OpenService do not: the window asks without being elevated.
+func systemServiceStatus() (serviceStatus, error) {
+	scm, err := windows.OpenSCManager(nil, nil, windows.SC_MANAGER_CONNECT)
+	if err != nil {
+		return serviceStatus{}, err
+	}
+	defer windows.CloseServiceHandle(scm)
+	name, err := windows.UTF16PtrFromString(serviceSCMName)
+	if err != nil {
+		return serviceStatus{}, err
+	}
+	h, err := windows.OpenService(scm, name, windows.SERVICE_QUERY_STATUS|windows.SERVICE_QUERY_CONFIG)
+	if errors.Is(err, windows.ERROR_SERVICE_DOES_NOT_EXIST) {
+		return serviceStatus{}, nil
+	}
+	if err != nil {
+		return serviceStatus{}, err
+	}
+	s := &mgr.Service{Name: serviceSCMName, Handle: h}
+	defer s.Close()
+	c, err := s.Config()
+	if err != nil {
+		return serviceStatus{}, err
+	}
+	status, err := s.Query()
+	if err != nil {
+		return serviceStatus{}, err
+	}
+	exe, config := serviceTarget(splitCommandLine(c.BinaryPathName))
+	return serviceStatus{Installed: true, Running: status.State == svc.Running, Config: config, Exe: exe}, nil
+}
 
 // The user's Run key rather than a logon task: making a task that starts at
 // logon wants administrator rights, and a service of one user must not.
@@ -33,7 +285,7 @@ func installedRunCommand() (string, bool) {
 
 // Stopped and started again, so that installing again is an update. Stopped
 // first, while the Run key still names the server that is running.
-func installUserService(exe, config, _ string) error {
+func installUserService(exe, config string) error {
 	if err := stopUserService(); err != nil {
 		return err
 	}
