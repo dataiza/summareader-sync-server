@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
@@ -29,13 +30,27 @@ Map<String, dynamic> _wipe({
 /// `good`.
 class _Server {
   List<Map<String, dynamic>> devices = [
-    {'id': 'd1', 'label': 'Phone', 'entries': 3},
-    {'id': 'd2', 'label': 'Laptop', 'entries': 1},
+    {
+      'id': 'd1',
+      'label': 'Phone',
+      'entries': 3,
+      'last_seen': '2026-11-30T09:00:00Z',
+    },
+    {
+      'id': 'd2',
+      'label': 'Laptop',
+      'entries': 1,
+      'last_seen': '2026-11-30T09:30:00Z',
+    },
   ];
 
   /// What `/operator/devices` does instead of answering: a status, or null
   /// for an unreachable server.
   int? devicesStatus = 200;
+
+  /// What `GET /operator/pairing` says the server holds; the page labels its
+  /// button from this and not from the device list.
+  int libraries = 1;
 
   (int, Map<String, dynamic>)? pairAnswer;
 
@@ -47,7 +62,12 @@ class _Server {
   /// The operator token; changing it makes every later request a 401.
   String password = 'good';
 
+  /// Awaited before `/operator/devices` answers, when set, to hold a request
+  /// in flight while the test presses again.
+  Future<void>? hold;
+
   late final http.Client client = MockClient((request) async {
+    if (request.url.path == '/operator/devices') await hold;
     if (request.headers['Authorization'] != 'Bearer $password') {
       return http.Response('{"error":"unauthorized"}', 401);
     }
@@ -58,7 +78,7 @@ class _Server {
     final (status, body) = switch ((request.method, path)) {
       ('GET', '/operator/pairing') => (
         200,
-        <String, dynamic>{'libraries': 1, 'fingerprint': 'ab' * 32},
+        <String, dynamic>{'libraries': libraries, 'fingerprint': 'ab' * 32},
       ),
       ('GET', '/operator/devices') => switch (devicesStatus) {
         null => throw http.ClientException('down'),
@@ -75,6 +95,7 @@ class _Server {
         final other => (other, <String, dynamic>{}),
       },
       ('POST', '/operator/pairing') => pairAnswer!,
+      ('POST', '/operator/remove') => (200, <String, dynamic>{}),
       ('POST', '/operator/wipe') => (202, _wipe(running: true)),
       ('GET', '/operator/wipe') => (
         200,
@@ -135,6 +156,66 @@ Future<void> _login(WidgetTester tester, String password) async {
 }
 
 void main() {
+  testWidgets('cancelling unused codes removes only the unseen ones', (
+    tester,
+  ) async {
+    final server = _Server()
+      ..devices = [
+        {'id': 'seen', 'label': 'Phone', 'last_seen': '2026-11-30T09:00:00Z'},
+        {'id': 'u1', 'label': 'A new device'},
+        {'id': 'u2', 'label': 'A new device'},
+        {'id': 'stopped', 'label': 'A new device', 'revoked': true},
+      ];
+    await _open(tester, server: server);
+    await _login(tester, 'good');
+    expect(find.text('2 codes shown but not used yet'), findsOneWidget);
+
+    await tester.tap(find.text('Cancel unused codes'));
+    await tester.pump();
+    await tester.pump();
+
+    final removed = [
+      for (final (path, body) in server.posts)
+        if (path == '/operator/remove') (body as Map)['device'],
+    ];
+    expect(removed, ['u1', 'u2']);
+  });
+
+  testWidgets('cancelling asks afresh and runs once at a time', (tester) async {
+    final server = _Server()
+      ..devices = [
+        {'id': 'u1', 'label': 'A new device'},
+        {'id': 'u2', 'label': 'A new device'},
+      ];
+    await _open(tester, server: server);
+    await _login(tester, 'good');
+    expect(find.text('2 codes shown but not used yet'), findsOneWidget);
+
+    // A phone used u1 since the page last asked, and the removal is not one
+    // that can be taken back.
+    server.devices = [
+      {'id': 'u1', 'label': 'Phone', 'last_seen': '2026-11-30T10:00:00Z'},
+      {'id': 'u2', 'label': 'A new device'},
+    ];
+    final held = Completer<void>();
+    server.hold = held.future;
+    await tester.tap(find.text('Cancel unused codes'));
+    await tester.pump();
+    await tester.tap(find.text('Cancel unused codes'));
+    await tester.pump();
+    server.hold = null;
+    held.complete();
+    await tester.pump();
+    await tester.pump();
+    await tester.pump();
+
+    final removed = [
+      for (final (path, body) in server.posts)
+        if (path == '/operator/remove') (body as Map)['device'],
+    ];
+    expect(removed, ['u2']);
+  });
+
   testWidgets('the wrong password is refused and forgotten', (tester) async {
     final h = await _open(tester);
     await _login(tester, 'bad');
@@ -295,6 +376,7 @@ void main() {
     );
     final server = _Server()
       ..devices = []
+      ..libraries = 0
       ..pairAnswer = (
         200,
         {
@@ -328,7 +410,9 @@ void main() {
   });
 
   testWidgets('a 401 while pairing leaves no error behind', (tester) async {
-    final server = _Server()..devices = [];
+    final server = _Server()
+      ..devices = []
+      ..libraries = 0;
     await _open(tester, server: server);
     await _login(tester, 'good');
     server.password = 'changed';
@@ -339,6 +423,24 @@ void main() {
     server.password = 'good';
     await _login(tester, 'good');
     expect(find.text('unauthorized'), findsNothing);
+  });
+
+  testWidgets("the page labels the button from the server's library count", (
+    tester,
+  ) async {
+    final server = _Server()
+      ..devices = []
+      ..libraries = 1;
+    await _open(tester, server: server);
+    await _login(tester, 'good');
+    expect(find.text('Add a device'), findsOneWidget);
+    expect(find.text('Create first device'), findsNothing);
+
+    // Read again on every refresh, not only at sign-in.
+    server.libraries = 0;
+    await tester.pump(const Duration(seconds: 61));
+    await tester.pump();
+    expect(find.text('Create first device'), findsOneWidget);
   });
 
   testWidgets('two libraries: the refusal is shown', (tester) async {

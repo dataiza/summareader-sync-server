@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart' show kDebugMode;
+import 'package:http/http.dart' as http;
 import 'package:http/io_client.dart';
 
 import '../screens/api.dart';
@@ -124,6 +125,7 @@ class SyncServer {
     String? configDir,
     this.httpFlag = false,
     this.cli,
+    this.client,
     bool Function()? managedBy,
   }) : configDir = configDir ?? dir {
     _managedBy =
@@ -157,6 +159,11 @@ class SyncServer {
   /// The server's `service` command, run from [exe]. Null with no binary, and
   /// in a test that does not want the developer's own service asked about.
   final ServiceCli? cli;
+
+  /// What every request is sent with instead of a client pinned per request.
+  /// Null everywhere but a test, which has no server to answer and so supplies
+  /// a stand-in; it is the test's to close.
+  final http.Client? client;
 
   /// The user service as [cli] last described it, asked afresh by [running].
   ServiceStatus? service;
@@ -232,13 +239,15 @@ class SyncServer {
     if (system && this.link == null) return Future.value(none);
     final pin = fingerprint;
     final link = system ? this.link : null;
-    final client = IOClient(pinnedClient(pin));
+    final client = this.client ?? IOClient(pinnedClient(pin));
     final api = ServerApi(
       client,
       Uri.parse(link?.address ?? '${pin == null ? 'http' : 'https'}://$addr'),
       link?.password ?? token,
     );
-    return ask(api).whenComplete(client.close);
+    return ask(api).whenComplete(() {
+      if (this.client == null) client.close();
+    });
   }
 
   /// Whether something is already answering on this address.
@@ -368,6 +377,21 @@ class SyncServer {
     (api) => api.send('POST', '/operator/pairing', {'label': 'A new device'}),
     (0, null),
   );
+
+  /// How many libraries the server holds, which is what decides between making
+  /// the first device and adding one. Null when it is not up or says no, and
+  /// the caller keeps what it knew.
+  ///
+  /// Not asked at all of the window's own server without a certificate: over
+  /// plain HTTP the route is not served, and every poll would send the operator
+  /// token in the clear to be told 404.
+  Future<int?> pairingState() async {
+    if (!system && fingerprint == null) return null;
+    return _asking(tokens.operator, (api) async {
+      final body = await api.getJson('/operator/pairing');
+      return (body?['libraries'] as num?)?.toInt();
+    }, null);
+  }
 
   /// Renames a device. True when the server took it.
   ///

@@ -3,6 +3,15 @@
 The version a release is tagged with is the one in `version.go`, and the
 release workflow refuses to publish without a section here that names it.
 
+## Unreleased
+
+- The pairing QR code can be clicked, or reached with Tab and opened with Enter or Space, to show it large over the dialog, in the window and on the web page. A click anywhere or Escape closes it again.
+- In *Delete synced data*, Enter after typing the word deletes, and Tab moves from the field to the *Delete* button, which shows a focus ring and answers Enter and Space. The dialog no longer trips over its text field while closing.
+- The console window has *Copy web page address* and *Open web page* under *How it is reached*, beside the web page's password. A server bound to every interface gives the first LAN address, so the copied address works from another machine.
+- The console window has *Delete synced data* and the server's settings, as the web page does; the address stays with the window's own address control. The window's dashboard button is now *Open PocketBase dashboard*.
+- The console window pairs through the server like the web page does. A library whose devices were all removed is offered *Add a device* in both, and the window no longer makes a second library there.
+- A device is listed and counted as paired only once the server has heard from it; closing the code dialog pairs nothing. Codes shown and not used are counted under the list, with *Cancel unused codes* in the window and the web page.
+
 ## 3.4.1
 
 - The Mac console is built again. Since 3.3.0 the web page's build log went to the same output the packaging script read the app's path from, so both Mac builds (the download and TestFlight) failed with "File name too long" and 3.3.0 and 3.4.0 shipped without them.

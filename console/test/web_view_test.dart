@@ -32,7 +32,12 @@ Future<void> _show(
 void main() {
   testWidgets('the web page draws no desktop control', (tester) async {
     await _show(tester, _web(), onLogout: () {});
-    for (final text in ['Start', 'Stop', 'Open dashboard', 'Configuration']) {
+    for (final text in [
+      'Start',
+      'Stop',
+      'Open PocketBase dashboard',
+      'Configuration',
+    ]) {
       expect(find.text(text), findsNothing);
     }
     expect(find.textContaining('No summareader-sync'), findsNothing);
@@ -136,5 +141,90 @@ void main() {
     expect(find.text('Which address the code names:'), findsNothing);
     expect(find.textContaining('does not carry the key'), findsOneWidget);
     expect(find.textContaining('Account'), findsNothing);
+  });
+
+  group('the code can be enlarged', () {
+    Future<void> openCode(WidgetTester tester) async {
+      tester.view.physicalSize = const Size(1200, 800);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Builder(
+            builder: (context) => TextButton(
+              onPressed: () => showServerCode(
+                context,
+                server: 'https://sync.example',
+                token: 't',
+                fingerprint: 'ab' * 32,
+                first: false,
+              ),
+              child: const Text('go'),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('go'));
+      await tester.pump(const Duration(milliseconds: 300));
+    }
+
+    Future<void> enlarge(WidgetTester tester) async {
+      await tester.tap(find.byType(PairingQr));
+      await tester.pump(const Duration(milliseconds: 300));
+    }
+
+    testWidgets('clicking the code enlarges it', (tester) async {
+      await openCode(tester);
+      expect(find.byType(PairingQr), findsOneWidget);
+      await enlarge(tester);
+      expect(find.byType(PairingQr), findsNWidgets(2));
+      final big = tester.getSize(find.byType(PairingQr).last);
+      expect(big.width, greaterThanOrEqualTo(400));
+      expect(big.height, greaterThanOrEqualTo(400));
+      expect(find.text('Click anywhere to close'), findsOneWidget);
+    });
+
+    testWidgets('the enlarged code closes on a click and on Escape', (
+      tester,
+    ) async {
+      await openCode(tester);
+      await enlarge(tester);
+      await tester.tap(find.text('Click anywhere to close'));
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.byType(PairingQr), findsOneWidget);
+      await enlarge(tester);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.byType(PairingQr), findsOneWidget);
+      expect(find.text('Copy code'), findsOneWidget);
+    });
+
+    testWidgets('a second close during the exit leaves the dialog open', (
+      tester,
+    ) async {
+      await openCode(tester);
+      await enlarge(tester);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pump(const Duration(milliseconds: 50));
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.text('Copy code'), findsOneWidget);
+    });
+
+    testWidgets('Enter on the focused small code enlarges it', (tester) async {
+      await openCode(tester);
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.byType(PairingQr), findsNWidgets(2));
+    });
+
+    testWidgets('the enlarged code carries the same payload', (tester) async {
+      await openCode(tester);
+      await enlarge(tester);
+      final codes = tester.widgetList<PairingQr>(find.byType(PairingQr));
+      expect(codes.last.data, codes.first.data);
+    });
   });
 }

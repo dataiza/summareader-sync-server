@@ -39,6 +39,7 @@ Future<(List<(String, Object?)>, int)> _pump(
   Object putBody = const {'saved': [], 'restart': true},
   VoidCallback? onUnauthorized,
   List<Map<String, Object?>>? settings,
+  Set<String> omit = const {},
 }) async {
   tester.view.physicalSize = const Size(800, 2400);
   tester.view.devicePixelRatio = 1;
@@ -65,6 +66,7 @@ Future<(List<(String, Object?)>, int)> _pump(
           child: SettingsSection(
             api: api,
             onUnauthorized: onUnauthorized ?? () {},
+            omit: omit,
           ),
         ),
       ),
@@ -75,6 +77,15 @@ Future<(List<(String, Object?)>, int)> _pump(
 }
 
 void main() {
+  testWidgets('omitted keys are not drawn', (tester) async {
+    await _pump(tester, omit: {'http'});
+    expect(find.text('Address and port'), findsNothing);
+    expect(find.text('Public address'), findsOneWidget);
+    expect(find.text('Log out after (minutes)'), findsOneWidget);
+    // Two fields left, not three.
+    expect(find.byType(TextField), findsNWidgets(2));
+  });
+
   testWidgets('read-only rows name their owner and tokens show no value', (
     tester,
   ) async {

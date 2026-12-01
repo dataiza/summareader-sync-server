@@ -7,6 +7,7 @@ import 'package:summareader_ui/summareader_ui.dart';
 
 import 'addresses.dart';
 import 'api.dart';
+import 'focusable.dart';
 import 'format.dart';
 import 'pairing.dart';
 
@@ -248,20 +249,20 @@ class _TokenBodyState extends State<_TokenBody> {
                   color: Ar.neutral100,
                   borderRadius: BorderRadius.circular(Ar.radiusSm),
                 ),
-                child: QrImageView(
-                  data: payload,
-                  size: 180,
-                  // Drawn on the light neutral rather than on the paper
-                  // ground: a camera reads a code faster off the highest
-                  // contrast it can get, and the ground here is not white.
-                  backgroundColor: Ar.neutral100,
-                  eyeStyle: QrEyeStyle(
-                    eyeShape: QrEyeShape.square,
-                    color: Ar.neutral900,
-                  ),
-                  dataModuleStyle: QrDataModuleStyle(
-                    dataModuleShape: QrDataModuleShape.square,
-                    color: Ar.neutral900,
+                child: FocusableActivate(
+                  radius: Ar.radiusSm,
+                  cursor: SystemMouseCursors.zoomIn,
+                  onActivate: () => _enlarge(context, payload),
+                  child: GestureDetector(
+                    onTap: () => _enlarge(context, payload),
+                    child: Tooltip(
+                      message: 'Enlarge the code',
+                      child: Semantics(
+                        button: true,
+                        label: 'Enlarge the code',
+                        child: PairingQr(data: payload, size: 180),
+                      ),
+                    ),
                   ),
                 ),
               ),
@@ -431,6 +432,73 @@ Future<void> showAddDevice(
           style: Ar.bodyStyle(12.5, color: Ar.dim(0.7), height: 1.5),
         ),
       ],
+    ),
+  );
+}
+
+/// The one place a pairing QR code is drawn, at both its sizes, so the two
+/// cannot drift apart.
+class PairingQr extends StatelessWidget {
+  const PairingQr({super.key, required this.data, required this.size});
+
+  final String data;
+  final double size;
+
+  @override
+  Widget build(BuildContext context) => QrImageView(
+    data: data,
+    size: size,
+    // Drawn on the light neutral rather than on the paper ground: a camera
+    // reads a code faster off the highest contrast it can get, and the
+    // ground here is not white.
+    backgroundColor: Ar.neutral100,
+    eyeStyle: QrEyeStyle(eyeShape: QrEyeShape.square, color: Ar.neutral900),
+    dataModuleStyle: QrDataModuleStyle(
+      dataModuleShape: QrDataModuleShape.square,
+      color: Ar.neutral900,
+    ),
+  );
+}
+
+/// Shows the code large over the pairing dialog, for a camera that is further
+/// away than the small one allows. 0.8 of the shorter side fits the screen
+/// and is more than half of it.
+Future<void> _enlarge(BuildContext context, String payload) {
+  final side = MediaQuery.sizeOf(context).shortestSide * 0.8;
+  return showDialog<void>(
+    context: context,
+    builder: (context) => Focus(
+      autofocus: true,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: () {
+          // Only while still on top: a second click or Escape during the exit
+          // animation would otherwise pop the pairing dialog underneath.
+          if (ModalRoute.of(context)?.isCurrent ?? false) {
+            Navigator.of(context).pop();
+          }
+        },
+        child: Center(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: Ar.neutral100,
+                  borderRadius: BorderRadius.circular(Ar.radiusSm),
+                ),
+                child: PairingQr(data: payload, size: side - 20),
+              ),
+              const SizedBox(height: 12),
+              Text(
+                'Click anywhere to close',
+                style: Ar.bodyStyle(13, color: Colors.white),
+              ),
+            ],
+          ),
+        ),
+      ),
     ),
   );
 }

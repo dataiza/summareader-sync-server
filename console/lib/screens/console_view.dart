@@ -32,6 +32,7 @@ class ConsoleState {
     this.managed = false,
     this.system = false,
     this.devices = 0,
+    this.libraries = 0,
     this.entries = 0,
     this.bytes = 0,
     this.statsAt,
@@ -114,6 +115,10 @@ class ConsoleState {
   final bool system;
 
   final int devices;
+
+  /// How many libraries the server holds, which and not [devices] decides
+  /// whether pairing makes the first device or adds one.
+  final int libraries;
   final int entries;
   final int bytes;
 
@@ -214,6 +219,7 @@ class ConsoleState {
     managed: managed,
     system: system,
     devices: devices,
+    libraries: libraries,
     entries: entries,
     bytes: bytes,
     statsAt: statsAt,
@@ -274,6 +280,7 @@ class ConsoleView extends StatefulWidget {
     this.onRevoke,
     this.onResume,
     this.onRemove,
+    this.onCancelUnused,
     this.onName,
     this.onDir,
     this.onAutoUpdate,
@@ -284,9 +291,12 @@ class ConsoleView extends StatefulWidget {
     this.onLogout,
     this.onCopyPassword,
     this.onChangePassword,
+    this.onCopyWebPage,
+    this.onOpenWebPage,
     this.onInstallSystem,
     this.onUninstallSystem,
     this.systemSettings,
+    this.reachedExtra,
     this.footer,
   });
 
@@ -312,6 +322,9 @@ class ConsoleView extends StatefulWidget {
   final ValueChanged<PairedDevice>? onRevoke;
   final ValueChanged<PairedDevice>? onResume;
   final ValueChanged<PairedDevice>? onRemove;
+
+  /// Forgets every code that was shown and never used.
+  final VoidCallback? onCancelUnused;
 
   /// Where the database goes. Editable now: it was a line of text saying "set
   /// with --dir at launch", on a window whose whole job is to be the way you
@@ -340,6 +353,11 @@ class ConsoleView extends StatefulWidget {
   final VoidCallback? onCopyPassword;
   final VoidCallback? onChangePassword;
 
+  /// The web page's address, for a person to paste or follow. Null hides the
+  /// button: the server is stopped or answers no page.
+  final VoidCallback? onCopyWebPage;
+  final VoidCallback? onOpenWebPage;
+
   /// Run from boot: each asks for administrator rights itself.
   final VoidCallback? onInstallSystem;
   final VoidCallback? onUninstallSystem;
@@ -348,6 +366,10 @@ class ConsoleView extends StatefulWidget {
   /// the address section: that section changes a config file the service
   /// does not read.
   final Widget? systemSettings;
+
+  /// Drawn after the address section when there are no [systemSettings]: the
+  /// window's own server's settings, minus the address it edits itself.
+  final Widget? reachedExtra;
 
   /// Drawn after Devices on the main page, for whatever the host of this view
   /// has to add that the view cannot know about.
@@ -465,7 +487,18 @@ class _ConsoleViewState extends State<ConsoleView> {
     ...switch (_config == ConfigPage.program && !state.updatable
         ? ConfigPage.reached
         : _config) {
-      ConfigPage.reached => [widget.systemSettings ?? _address()],
+      ConfigPage.reached => [
+        if (widget.systemSettings case final settings?) ...[
+          // The settings below carry the password as a field of their own, so
+          // the address buttons have no password row to join.
+          if (_webPageButtons() case final buttons when buttons.isNotEmpty)
+            _card([_row('Web page', Wrap(spacing: 8, children: buttons))]),
+          settings,
+        ] else ...[
+          _address(),
+          ?widget.reachedExtra,
+        ],
+      ],
       // Nothing of the window's own while the system runs the server: one
       // owner of the address at a time.
       ConfigPage.starting when state.system => [_fromBoot()],
@@ -835,13 +868,13 @@ class _ConsoleViewState extends State<ConsoleView> {
               // by the server — so there is nothing to open until it is up.
               if (state.desktop)
                 PillButton(
-                  label: 'Open dashboard',
+                  label: 'Open PocketBase dashboard',
                   icon: Icons.open_in_new,
                   height: 40,
                   onTap: state.running ? widget.onDashboard : null,
                 ),
               PillButton(
-                label: pairButtonText(state.devices),
+                label: pairButtonText(state.libraries),
                 icon: Icons.qr_code_2,
                 height: 40,
                 onTap: widget.onPair,
@@ -853,24 +886,41 @@ class _ConsoleViewState extends State<ConsoleView> {
     );
   }
 
-  /// Every device is listed, revoked ones included: a device that has been
-  /// stopped is something whoever stopped it should still be able to see. So
-  /// is one that has never sent anything — that device is either new or not
-  /// getting through, and leaving it out hides both.
-  Widget _devices() => _section(
-    'Devices',
-    'Who is paired with this server, and when each was last heard from.',
-    _card(
-      state.paired.isEmpty
-          ? [
-              Text(
-                'No devices paired yet.',
-                style: Ar.bodyStyle(13.5, color: Ar.dim(0.6)),
-              ),
-            ]
-          : [for (final device in state.paired) _deviceRow(device)],
-    ),
-  );
+  /// Every paired device is listed, revoked ones included: a device that has
+  /// been stopped is something whoever stopped it should still be able to see.
+  /// A code nobody has used yet is not a device: closing the dialog does not
+  /// pair anything, so those are counted under the list and can be cancelled.
+  Widget _devices() {
+    final paired = [
+      for (final d in state.paired)
+        if (d.paired) d,
+    ];
+    final unused = state.paired.where((d) => d.unused).length;
+    return _section(
+      'Devices',
+      'Who is paired with this server, and when each was last heard from.',
+      _card([
+        if (paired.isEmpty)
+          Text(
+            'No devices paired yet.',
+            style: Ar.bodyStyle(13.5, color: Ar.dim(0.6)),
+          )
+        else
+          for (final device in paired) _deviceRow(device),
+        if (unused > 0) ...[
+          Text(
+            '${plural(unused, 'code')} shown but not used yet',
+            style: Ar.bodyStyle(13.5, color: Ar.dim(0.6)),
+          ),
+          if (widget.onCancelUnused != null)
+            PillButton(
+              label: 'Cancel unused codes',
+              onTap: widget.onCancelUnused,
+            ),
+        ],
+      ]),
+    );
+  }
 
   Widget _deviceRow(PairedDevice device) {
     // A device whose token was minted without a label. Its id is not a name,
@@ -982,6 +1032,23 @@ class _ConsoleViewState extends State<ConsoleView> {
           );
   }
 
+  List<Widget> _webPageButtons() => [
+    if (widget.onCopyWebPage != null)
+      PillButton(
+        label: 'Copy web page address',
+        icon: Icons.copy,
+        height: 34,
+        onTap: widget.onCopyWebPage,
+      ),
+    if (widget.onOpenWebPage != null)
+      PillButton(
+        label: 'Open web page',
+        icon: Icons.open_in_new,
+        height: 34,
+        onTap: widget.onOpenWebPage,
+      ),
+  ];
+
   Widget _address() {
     final (host, port) = splitBind(state.addr);
     return _section(
@@ -1064,6 +1131,7 @@ class _ConsoleViewState extends State<ConsoleView> {
                   height: 34,
                   onTap: widget.onChangePassword,
                 ),
+                ..._webPageButtons(),
               ],
             ),
             hint:

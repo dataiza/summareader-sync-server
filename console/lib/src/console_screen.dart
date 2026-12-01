@@ -4,6 +4,7 @@ import 'dart:io';
 import 'dart:ui' show AppExitResponse;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:http/http.dart' as http;
 import 'package:http/io_client.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -14,6 +15,7 @@ import '../screens/console_view.dart';
 import '../screens/device_dialogs.dart';
 import '../screens/pairing_dialogs.dart';
 import '../screens/settings_section.dart';
+import '../screens/wipe_section.dart';
 import 'config.dart';
 import 'lan.dart';
 import 'desktop_entry.dart';
@@ -25,6 +27,70 @@ import 'service.dart';
 import 'service_cli.dart';
 import 'system_service.dart';
 import 'tray.dart';
+
+/// Where the pairing button goes.
+enum PairRoute { server, firstDeviceLocally, explainAdd }
+
+/// Where the window's own server answers operator routes, or null while it
+/// cannot: stopped, or without a certificate, over plain http, where those
+/// routes are not served. `0.0.0.0` is where it binds, not where it is asked.
+Uri? ownServerUri({
+  required bool running,
+  required String? fingerprint,
+  required String addr,
+}) => !running || fingerprint == null
+    ? null
+    : Uri.parse('https://${addr.replaceFirst('0.0.0.0', '127.0.0.1')}');
+
+/// The web page's address as a person is to be given it, or null while there
+/// is none: it answers only over TLS. Unlike [ownServerUri], `0.0.0.0` becomes
+/// the first LAN address, so the copied address works from another machine.
+/// A system service's [link] is where that page is, whatever this window binds.
+String? webPageUrl({
+  required String addr,
+  required String? fingerprint,
+  required List<String> lan,
+  String? link,
+}) {
+  if (link != null) return '${link.replaceFirst(RegExp(r'/+$'), '')}/';
+  if (fingerprint == null) return null;
+  final (host, port) = splitBind(addr);
+  final shown = host == '0.0.0.0' ? (lan.firstOrNull ?? '127.0.0.1') : host;
+  return 'https://$shown:$port/';
+}
+
+/// Delete synced data for whichever server the window shows: the system
+/// service's link when there is one, else its own. Nothing when neither can be
+/// asked.
+Widget? wipeFooter({
+  ServerApi? system,
+  ServerApi? own,
+  required Future<void> Function() done,
+}) => switch (system ?? own) {
+  final api? => WipeSection(key: ObjectKey(api), api: api, done: done),
+  null => null,
+};
+
+/// How many libraries the window believes there are. What the server reports
+/// wins, even at zero. Over plain HTTP it reports nothing, and then a paired
+/// device is proof enough of a library; without that, the last answer stands.
+int knownLibraries({int? reported, required int devices, required int last}) =>
+    reported ?? (devices > 0 && last < 1 ? 1 : last);
+
+/// Who answers the pairing button. A server that is up and speaks https is
+/// asked, because it knows whether a library exists, which the window's
+/// device count does not: a library whose devices were all removed is still
+/// one, and a second made beside it syncs nothing. With no server to ask, the
+/// last known library count decides between making one here and explaining.
+PairRoute pairRoute({
+  required bool running,
+  required String? fingerprint,
+  required int libraries,
+}) => running && fingerprint != null
+    ? PairRoute.server
+    : libraries > 0
+    ? PairRoute.explainAdd
+    : PairRoute.firstDeviceLocally;
 
 /// The console: everything that has to talk to a process, a socket or systemd,
 /// wrapped around the view that draws it.
@@ -41,7 +107,13 @@ class ConsoleScreen extends StatefulWidget {
     this.install = false,
     this.updateKey,
     this.window,
+    this.server,
   });
+
+  /// The server the window keeps, made here from [dir] and [addr] when null,
+  /// which is everywhere but a test: one that has to say the server is up and
+  /// answer for it without a process or a socket brings its own.
+  final SyncServer? server;
 
   /// The window's own controls and its tray icon. Null in a test, which has
   /// neither a desktop to put an icon on nor a window to hide; the console
@@ -137,10 +209,21 @@ class _ConsoleScreenState extends State<ConsoleScreen>
   ServerApi? _systemApi;
   IOClient? _systemClient;
 
+  /// The window's own server, asked with its operator token, for the settings
+  /// and Delete synced data. Rebuilt when the address, the password or whether
+  /// it runs changes, because the sections keep the api they were built with.
+  ServerApi? _ownApi;
+  IOClient? _ownClient;
+  (Uri, String, String?)? _ownKey;
+
   /// Polls in a row on which the system service ran and its link did not
   /// answer, and whether the window has already offered to connect again.
   int _systemSilent = 0;
   bool _relinkOffered = false;
+
+  /// Every device row the server last reported, unused codes included; see
+  /// [_refresh]. Not the paired count the state shows.
+  int _deviceRows = 0;
 
   @override
   void initState() {
@@ -186,15 +269,17 @@ class _ConsoleScreenState extends State<ConsoleScreen>
       unawaited(narrow(unitPath()).catchError((Object e) => _fail(e)));
     }
 
-    _server = SyncServer(
-      exe: exe,
-      dir: _dir,
-      configDir: widget.configDir,
-      httpFlag: widget.httpFlag,
-      tokens: resolveTokens(readConfig(widget.configDir), unit),
-      addr: installed.isEmpty ? widget.addr : installed,
-      cli: cli,
-    );
+    _server =
+        widget.server ??
+        SyncServer(
+          exe: exe,
+          dir: _dir,
+          configDir: widget.configDir,
+          httpFlag: widget.httpFlag,
+          tokens: resolveTokens(readConfig(widget.configDir), unit),
+          addr: installed.isEmpty ? widget.addr : installed,
+          cli: cli,
+        );
     // The container unit is a systemd one, so Linux only.
     _compose = exe == null || !Platform.isLinux ? null : composeFile(exe, _dir);
     _docker = serviceDocker();
@@ -304,6 +389,7 @@ class _ConsoleScreenState extends State<ConsoleScreen>
   @override
   void dispose() {
     _systemClient?.close();
+    _ownClient?.close();
     _poll.stop();
     _soon?.cancel();
     _autoUpdateTimer?.cancel();
@@ -386,6 +472,7 @@ class _ConsoleScreenState extends State<ConsoleScreen>
     // which leaves the last list on screen rather than blanking it — the
     // devices did not stop existing because the server stopped.
     final overview = running ? await _server.overview() : null;
+    final libraries = running ? await _server.pairingState() : null;
     final devices = overview == null
         ? null
         : [
@@ -394,6 +481,7 @@ class _ConsoleScreenState extends State<ConsoleScreen>
           ];
 
     if (!mounted) return;
+    _ownFor(running);
     // Running but not answering is nearly always a server that has just
     // started and is not listening yet. Asked again only at the next poll, the
     // window would show the old counts for half a minute after Start.
@@ -421,19 +509,36 @@ class _ConsoleScreenState extends State<ConsoleScreen>
       unawaited(_askForLink(from: link!.address));
     }
 
+    // Every row, an unused code included: it is still a row in a library, so
+    // it still proves the library exists. What is shown is `pairedCount`, so
+    // the last row count is kept apart from it rather than read back.
+    final deviceRows = devices != null
+        ? devices.length
+        : metrics != null
+        ? gauge(metrics, 'summareader_server_devices').round()
+        : _deviceRows;
+    // Only a device the server has heard from is paired. Without a live list
+    // the rows are all there is to show.
+    final pairedCount = devices != null
+        ? devices.where((d) => d.paired).length
+        : deviceRows;
+
     setState(() {
       _lan = lan;
+      _deviceRows = deviceRows;
       _state = ConsoleState(
         dir: _dir,
         addr: _server.link?.authority ?? _server.addr,
         running: running,
         managed: _server.managed,
         system: _server.system,
-        devices: metrics != null
-            ? gauge(metrics, 'summareader_server_devices').round()
-            : counted != null
-            ? devices!.length
-            : _state.devices,
+        libraries: knownLibraries(
+          reported: libraries,
+          devices: deviceRows,
+          last: _state.libraries,
+        ),
+        // The list is live and the metric up to a minute old, so the list wins.
+        devices: pairedCount,
         entries: metrics != null
             ? gauge(metrics, 'summareader_server_log_entries').round()
             : counted != null
@@ -514,6 +619,30 @@ class _ConsoleScreenState extends State<ConsoleScreen>
       _fail(error);
     }
     _manageSystem(link);
+  }
+
+  void _ownFor(bool running) {
+    final uri = _server.system
+        ? null
+        : ownServerUri(
+            running: running,
+            fingerprint: _server.fingerprint,
+            addr: _server.addr,
+          );
+    final key = uri == null
+        ? null
+        : (uri, _server.tokens.operator, _server.fingerprint);
+    if (key == _ownKey) return;
+    _ownClient?.close();
+    _ownKey = key;
+    if (key == null) {
+      _ownClient = null;
+      _ownApi = null;
+      return;
+    }
+    final client = IOClient(pinnedClient(_server.fingerprint));
+    _ownClient = client;
+    _ownApi = ServerApi(client, key.$1, key.$2);
   }
 
   /// Makes this window the system service's remote control at [link], or
@@ -1153,31 +1282,40 @@ class _ConsoleScreenState extends State<ConsoleScreen>
   }
 
   Future<void> _pair() async {
-    if (_server.system) return _pairWithSystem();
-    if (_state.devices > 0) {
-      // A code rather than a curl line to copy. It carries no key — the
-      // server has never held one — so the dialog says which case it is for.
-      final device = await _server.enrol('A new device');
-      if (!mounted) return;
-      if (device == null) {
-        await showAddDevice(
+    if (_server.system) return _pairOnServer();
+    switch (pairRoute(
+      running: await _server.running,
+      fingerprint: _server.fingerprint,
+      libraries: _state.libraries,
+    )) {
+      case PairRoute.server:
+        return _pairOnServer();
+      case PairRoute.explainAdd:
+        // A code rather than a curl line to copy. It carries no key — the
+        // server has never held one — so the dialog says which case it is for.
+        final device = await _server.enrol('A new device');
+        if (!mounted) return;
+        if (device == null) {
+          await showAddDevice(
+            context,
+            _state.devices,
+            _server.addr,
+            _lan,
+            secure: _server.fingerprint != null,
+          );
+          return;
+        }
+        await showDeviceCode(
           context,
-          _state.devices,
+          device,
           _server.addr,
           _lan,
-          secure: _server.fingerprint != null,
+          fingerprint: _server.fingerprint,
         );
+        await _refresh();
         return;
-      }
-      await showDeviceCode(
-        context,
-        device,
-        _server.addr,
-        _lan,
-        fingerprint: _server.fingerprint,
-      );
-      await _refresh();
-      return;
+      case PairRoute.firstDeviceLocally:
+        break;
     }
     try {
       final device = await runFirstDevice(_server);
@@ -1195,9 +1333,9 @@ class _ConsoleScreenState extends State<ConsoleScreen>
     await _refresh();
   }
 
-  /// A code the system service draws, as its web page asks for one: it makes
+  /// A code the server draws, as its web page asks for one: it makes
   /// the library when there is none yet.
-  Future<void> _pairWithSystem() async {
+  Future<void> _pairOnServer() async {
     final (status, body) = await _server.pairing();
     if (!mounted) return;
     String? token;
@@ -1215,24 +1353,35 @@ class _ConsoleScreenState extends State<ConsoleScreen>
       _fail(body?['error'] ?? 'The server said $status.');
       return;
     }
-    // Drawn as the window draws its own server's code, from where the
-    // service binds rather than from the loopback address the window asked
-    // it on, which no phone can reach. Its own settings say where it binds.
-    final link = _server.link!;
-    final settings = await _systemApi?.config();
-    if (!mounted) return;
-    final bind =
-        settings?.settings.where((row) => row.key == 'http').firstOrNull?.value
-            as String? ??
-        '0.0.0.0:${Uri.parse(link.address).port}';
-    final code = systemCodeHosts(bind, _lan);
+    // The window's own server is drawn from where it binds, as every code of
+    // its own has been. A system service's is drawn from where the service
+    // binds rather than from the loopback address the window asked it on,
+    // which no phone can reach; its own settings say where that is.
+    var addr = _server.addr;
+    var lan = _lan;
+    var fingerprint = _server.fingerprint;
+    if (_server.link case final link?) {
+      final settings = await _systemApi?.config();
+      if (!mounted) return;
+      final bind =
+          settings?.settings
+                  .where((row) => row.key == 'http')
+                  .firstOrNull
+                  ?.value
+              as String? ??
+          '0.0.0.0:${Uri.parse(link.address).port}';
+      final code = systemCodeHosts(bind, _lan);
+      addr = code.addr;
+      lan = code.lan;
+      fingerprint = link.fingerprint.isEmpty ? null : link.fingerprint;
+    }
     final device = FirstDevice(accountId: '', deviceId: '', token: token);
     await (body['first'] == true ? showFirstDeviceToken : showDeviceCode)(
       context,
       device,
-      code.addr,
-      code.lan,
-      fingerprint: link.fingerprint.isEmpty ? null : link.fingerprint,
+      addr,
+      lan,
+      fingerprint: fingerprint,
     );
     await _refresh();
   }
@@ -1265,6 +1414,49 @@ class _ConsoleScreenState extends State<ConsoleScreen>
     done: _refresh,
   );
 
+  /// A Cancel unused codes in progress, during which another press is ignored.
+  bool _cancelling = false;
+
+  /// Forgets every code that was shown and never used, one by one through the
+  /// route a single Forget uses. A failure is reported on the error line, once.
+  ///
+  /// The list is asked for afresh rather than taken from the screen, which can
+  /// be half a minute old: a removal cannot be undone, and a phone that used
+  /// its code since the last poll would lose its token.
+  Future<void> _cancelUnused() async {
+    if (_cancelling) return;
+    _cancelling = true;
+    String? failed;
+    try {
+      final overview = await _server.overview();
+      if (overview == null) {
+        failed = 'could not reach the server';
+      } else {
+        for (final row in overview['devices'] as List<dynamic>? ?? const []) {
+          final device = PairedDevice.fromJson(row as Map<String, dynamic>);
+          if (!device.unused) continue;
+          // Every device is tried; the first failure is the one reported.
+          final error = await _server.remove(device.id);
+          failed ??= error;
+        }
+      }
+    } finally {
+      _cancelling = false;
+    }
+    if (!mounted) return;
+    await _refresh();
+    if (failed != null) _fail(failed);
+  }
+
+  String? get _webPage => !_state.running
+      ? null
+      : webPageUrl(
+          addr: _server.addr,
+          fingerprint: _server.fingerprint,
+          lan: [for (final a in _lan) a.ip],
+          link: _server.link?.address,
+        );
+
   @override
   Widget build(BuildContext context) => ConsoleView(
     state: _state,
@@ -1288,6 +1480,14 @@ class _ConsoleScreenState extends State<ConsoleScreen>
     onAutostart: _setAutostart,
     onCopyPassword: () => copySecret(_server.tokens.operator),
     onChangePassword: _changePassword,
+    onCopyWebPage: switch (_webPage) {
+      final url? => () => Clipboard.setData(ClipboardData(text: url)),
+      null => null,
+    },
+    onOpenWebPage: switch (_webPage) {
+      final url? => () => launchUrl(Uri.parse(url)),
+      null => null,
+    },
     onInstallSystem: _server.exe == null ? null : _installSystem,
     onUninstallSystem: _server.exe == null ? null : _uninstallSystem,
     systemSettings: switch (_systemApi) {
@@ -1298,10 +1498,23 @@ class _ConsoleScreenState extends State<ConsoleScreen>
       ),
       null => null,
     },
+    reachedExtra: switch (_ownApi) {
+      final api? => SettingsSection(
+        key: ObjectKey(api),
+        api: api,
+        // The window writes its own tokens, so a 401 is a hand-edited one:
+        // there is no session to log out of.
+        onUnauthorized: () {},
+        omit: const {'http'},
+      ),
+      null => null,
+    },
+    footer: wipeFooter(system: _systemApi, own: _ownApi, done: _refresh),
     onRename: _renameDevice,
     onRevoke: _revokeDevice,
     onResume: _resumeDevice,
     onRemove: _removeDevice,
+    onCancelUnused: _cancelUnused,
     onName: _rename,
     onDir: _relocate,
     onAutoUpdate: _setAutoUpdate,

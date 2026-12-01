@@ -5,6 +5,10 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:summareader_sync_console/screens/focusable.dart';
+import 'package:summareader_sync_console/screens/wipe_section.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 import 'package:summareader_ui/summareader_ui.dart';
 import 'package:summareader_sync_console/screens/addresses.dart';
@@ -30,6 +34,7 @@ void main() {
   _startingWithTheWindow();
   _serverIssuedCode();
   _polling();
+  _enterPresses();
 
   test('the container unit passes the bind in as two variables', () {
     final unit = renderUnit(
@@ -317,6 +322,289 @@ void main() {
     expect(pairButtonText(3), 'Add a device');
   });
 
+  test(
+    'the pairing button asks the server when it can, else the last count',
+    () {
+      PairRoute route(bool running, String? fp, int libraries) =>
+          pairRoute(running: running, fingerprint: fp, libraries: libraries);
+      expect(route(true, 'ab', 1), PairRoute.server);
+      expect(route(true, 'ab', 0), PairRoute.server);
+      expect(route(false, 'ab', 0), PairRoute.firstDeviceLocally);
+      expect(route(true, null, 0), PairRoute.firstDeviceLocally);
+      expect(route(false, null, 1), PairRoute.explainAdd);
+      expect(route(true, null, 1), PairRoute.explainAdd);
+    },
+  );
+
+  group('the web page address', () {
+    test('the web page address is https on the bind host', () {
+      expect(
+        webPageUrl(addr: '127.0.0.1:8099', fingerprint: 'ab', lan: []),
+        'https://127.0.0.1:8099/',
+      );
+    });
+
+    test('0.0.0.0 gives a LAN address', () {
+      expect(
+        webPageUrl(addr: '0.0.0.0:8099', fingerprint: 'ab', lan: ['10.0.0.5']),
+        'https://10.0.0.5:8099/',
+      );
+      expect(
+        webPageUrl(addr: '0.0.0.0:8099', fingerprint: 'ab', lan: []),
+        'https://127.0.0.1:8099/',
+      );
+    });
+
+    test('no certificate, no web page', () {
+      expect(
+        webPageUrl(addr: '127.0.0.1:8099', fingerprint: null, lan: []),
+        isNull,
+      );
+    });
+
+    test("a system service's link wins", () {
+      expect(
+        webPageUrl(
+          addr: '127.0.0.1:8099',
+          fingerprint: null,
+          lan: [],
+          link: 'https://nas:8099',
+        ),
+        'https://nas:8099/',
+      );
+    });
+
+    for (final system in [false, true]) {
+      testWidgets('the buttons sit on How it is reached (system: $system)', (
+        tester,
+      ) async {
+        Future<void> pump({required bool on}) async {
+          await tester.pumpWidget(
+            MaterialApp(
+              home: Scaffold(
+                body: ConsoleView(
+                  key: ValueKey(on),
+                  state: const ConsoleState(
+                    dir: '/data',
+                    addr: '127.0.0.1:8099',
+                    password: 'abc',
+                  ),
+                  onCopyPassword: () {},
+                  onCopyWebPage: on ? () {} : null,
+                  onOpenWebPage: on ? () {} : null,
+                  systemSettings: system ? const SizedBox() : null,
+                ),
+              ),
+            ),
+          );
+          await tester.tap(find.text('Configuration'));
+          await tester.pumpAndSettle();
+        }
+
+        await pump(on: true);
+        expect(find.text('Copy web page address'), findsOneWidget);
+        expect(find.text('Open web page'), findsOneWidget);
+        await pump(on: false);
+        expect(find.text('Copy web page address'), findsNothing);
+        expect(find.text('Open web page'), findsNothing);
+      });
+    }
+  });
+
+  test('the window offers Delete synced data for its own server', () {
+    Uri? own(bool running, String? fp, [String addr = '127.0.0.1:8099']) =>
+        ownServerUri(running: running, fingerprint: fp, addr: addr);
+    expect(own(true, 'ab').toString(), 'https://127.0.0.1:8099');
+    // Bound to every interface is not an address to ask on.
+    expect(
+      own(true, 'ab', '0.0.0.0:8099').toString(),
+      'https://127.0.0.1:8099',
+    );
+    // Operator routes 404 over plain http, and nothing answers when stopped.
+    expect(own(false, 'ab'), isNull);
+    expect(own(true, null), isNull);
+  });
+
+  Future<List<String>> pumpWipe(
+    WidgetTester tester, {
+    bool system = false,
+    bool own = false,
+    Future<void> Function()? done,
+  }) async {
+    final seen = <String>[];
+    ServerApi api(String base) => ServerApi(
+      MockClient((request) async {
+        seen.add('${request.method} ${request.url.host} ${request.url.path}');
+        final body = request.method == 'POST'
+            ? {'running': true}
+            : {'running': false, 'done': true};
+        return http.Response(
+          jsonEncode(body),
+          request.method == 'POST' ? 202 : 200,
+        );
+      }),
+      Uri.parse(base),
+      't',
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: wipeFooter(
+            system: system ? api('https://system.example:8099') : null,
+            own: own ? api('https://127.0.0.1:8099') : null,
+            done: done ?? () async {},
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    return seen;
+  }
+
+  testWidgets('no api, no Delete synced data', (tester) async {
+    expect(wipeFooter(done: () async {}), isNull);
+  });
+
+  testWidgets('a system service\'s wipe goes to its link', (tester) async {
+    final seen = await pumpWipe(tester, system: true, own: true);
+    expect(seen, ['GET system.example /operator/wipe']);
+  });
+
+  testWidgets('after a wipe the window reads the server again at once', (
+    tester,
+  ) async {
+    var refreshed = 0;
+    final seen = await pumpWipe(
+      tester,
+      own: true,
+      done: () async => refreshed++,
+    );
+    expect(find.byType(WipeSection), findsOneWidget);
+    expect(seen, ['GET 127.0.0.1 /operator/wipe']);
+    await tester.tap(find.text('Delete synced data…'));
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.enterText(
+      find.descendant(
+        of: find.byType(Dialog),
+        matching: find.byType(TextField),
+      ),
+      'delete',
+    );
+    await tester.tap(find.text('Delete'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(seen.first, 'GET 127.0.0.1 /operator/wipe');
+    expect(seen, contains('POST 127.0.0.1 /operator/wipe'));
+    expect(refreshed, 1, reason: 'no waiting for the next poll');
+  });
+
+  group('the delete dialog from the keyboard', () {
+    // [pushed] puts the section on a route above another, as the web page
+    // does, so a pop too many shows as the section going away.
+    Future<List<String>> open(
+      WidgetTester tester,
+      String word, {
+      bool pushed = false,
+    }) async {
+      final seen = await pumpWipe(tester, own: true);
+      if (pushed) {
+        final section = tester.widget<WipeSection>(find.byType(WipeSection));
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Builder(
+              builder: (context) => TextButton(
+                onPressed: () => Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => Scaffold(body: section),
+                  ),
+                ),
+                child: const Text('go'),
+              ),
+            ),
+          ),
+        );
+        await tester.tap(find.text('go'));
+        await tester.pumpAndSettle();
+      }
+      await tester.tap(find.text('Delete synced data…'));
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.descendant(
+          of: find.byType(Dialog),
+          matching: find.byType(TextField),
+        ),
+        word,
+      );
+      return seen;
+    }
+
+    testWidgets('Enter after delete submits', (tester) async {
+      final seen = await open(tester, 'delete');
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pumpAndSettle();
+      expect(seen, contains('POST 127.0.0.1 /operator/wipe'));
+    });
+
+    testWidgets('Tab reaches Delete and Enter presses it', (tester) async {
+      final seen = await open(tester, 'delete');
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.pump();
+      final focus = FocusManager.instance.primaryFocus!;
+      expect(
+        focus.context!.findAncestorWidgetOfExactType<FocusableActionDetector>(),
+        isNotNull,
+      );
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+      expect(seen, contains('POST 127.0.0.1 /operator/wipe'));
+    });
+
+    testWidgets('Escape closes without a wipe or a message', (tester) async {
+      final seen = await open(tester, 'delete');
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(find.byType(Dialog), findsNothing);
+      expect(seen, isNot(contains('POST 127.0.0.1 /operator/wipe')));
+      expect(find.textContaining('Not deleted'), findsNothing);
+      expect(find.textContaining('Deleting'), findsNothing);
+    });
+
+    testWidgets('Enter twice sends one wipe and keeps the screen', (
+      tester,
+    ) async {
+      final seen = await open(tester, 'delete', pushed: true);
+      // Straight at the handler: a key repeat can land before the field
+      // has lost its connection, and the test input drops it once it has.
+      final submit = tester
+          .widget<TextField>(find.byType(TextField))
+          .onSubmitted!;
+      submit('delete');
+      submit('delete');
+      await tester.pumpAndSettle();
+      expect(seen.where((e) => e.startsWith('POST')), hasLength(1));
+      expect(find.byType(WipeSection), findsOneWidget);
+    });
+
+    testWidgets('Enter with another word does not wipe', (tester) async {
+      final seen = await open(tester, 'nope');
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pumpAndSettle();
+      expect(seen, isNot(contains('POST 127.0.0.1 /operator/wipe')));
+      expect(find.textContaining('Not deleted'), findsOneWidget);
+    });
+  });
+
+  test(
+    'the library count is what the server says, else what devices prove',
+    () {
+      expect(knownLibraries(reported: 0, devices: 3, last: 1), 0);
+      expect(knownLibraries(reported: 2, devices: 0, last: 0), 2);
+      expect(knownLibraries(devices: 3, last: 0), greaterThanOrEqualTo(1));
+      expect(knownLibraries(devices: 0, last: 1), 1);
+      expect(knownLibraries(devices: 0, last: 0), 0);
+    },
+  );
+
   // Who owns the server, said in the one place that decides it. With a unit
   // installed the console drives systemctl and never starts a child of its
   // own: two processes writing one SQLite file is how a sync server corrupts
@@ -402,6 +690,7 @@ void main() {
     final phone = PairedDevice.fromJson({
       'id': 'p1',
       'label': 'Pixel 8',
+      'last_seen': '2026-12-01T10:00:00Z',
       'client': 'SummaReader 0.137.2 · Android · premium',
     });
     expect(phone.client, 'SummaReader 0.137.2 · Android · premium');
@@ -417,7 +706,11 @@ void main() {
               serverBinary: '/bin/summareader-sync',
               paired: [
                 phone,
-                const PairedDevice(id: 'k7d', label: 'Laptop'),
+                const PairedDevice(
+                  id: 'k7d',
+                  label: 'Laptop',
+                  lastSeen: '2026-12-01T10:00:00Z',
+                ),
               ],
             ),
           ),
@@ -672,6 +965,95 @@ void _deviceControls() {
     ConsoleState stateWith(List<PairedDevice> paired) =>
         ConsoleState(dir: '/tmp', addr: '127.0.0.1:8099', paired: paired);
 
+    // A code shown and closed issues a token, but the device is not paired
+    // until the server has heard from it (owner, 2026-12-01).
+    ConsoleState withUnused() => ConsoleState(
+      dir: '/tmp',
+      addr: '127.0.0.1:8099',
+      devices: 1,
+      paired: const [
+        PairedDevice(id: 'a', label: 'A new device'),
+        PairedDevice(id: 'b', label: 'Phone', lastSeen: '2026-12-01T10:00:00Z'),
+      ],
+    );
+
+    testWidgets('a code nobody has used is not a paired device', (
+      tester,
+    ) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(body: ConsoleView(state: withUnused())),
+        ),
+      );
+
+      expect(find.text('Phone'), findsOneWidget);
+      expect(find.text('A new device'), findsNothing);
+      expect(find.textContaining('1 device ·'), findsOneWidget);
+    });
+
+    testWidgets('unused codes are said and can be cancelled', (tester) async {
+      var cancelled = 0;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: ConsoleView(
+              state: withUnused(),
+              onCancelUnused: () => cancelled++,
+            ),
+          ),
+        ),
+      );
+
+      expect(find.text('1 code shown but not used yet'), findsOneWidget);
+      await tester.ensureVisible(find.text('Cancel unused codes'));
+      await tester.tap(find.text('Cancel unused codes'));
+      expect(cancelled, 1);
+    });
+
+    testWidgets('two unused codes are plural; none draws nothing', (
+      tester,
+    ) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: ConsoleView(
+              state: ConsoleState(
+                dir: '/tmp',
+                addr: '127.0.0.1:8099',
+                paired: const [
+                  PairedDevice(id: 'a'),
+                  PairedDevice(id: 'b'),
+                  PairedDevice(id: 'c', revoked: true),
+                ],
+              ),
+              onCancelUnused: () {},
+            ),
+          ),
+        ),
+      );
+      expect(find.text('2 codes shown but not used yet'), findsOneWidget);
+      expect(find.text('No devices paired yet.'), findsOneWidget);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: ConsoleView(
+              state: ConsoleState(
+                dir: '/tmp',
+                addr: '127.0.0.1:8099',
+                paired: const [
+                  PairedDevice(id: 'b', lastSeen: '2026-12-01T10:00:00Z'),
+                ],
+              ),
+              onCancelUnused: () {},
+            ),
+          ),
+        ),
+      );
+      expect(find.textContaining('shown but not used'), findsNothing);
+      expect(find.text('Cancel unused codes'), findsNothing);
+    });
+
     testWidgets('a stopped device offers Resume, not Stop', (tester) async {
       // Stopping was one-way in the window though never in the data: the
       // column has always been a boolean, and a device stopped by mistake
@@ -681,7 +1063,12 @@ void _deviceControls() {
           home: Scaffold(
             body: ConsoleView(
               state: stateWith([
-                const PairedDevice(id: 'd1', label: 'Phone', revoked: true),
+                const PairedDevice(
+                  id: 'd1',
+                  label: 'Phone',
+                  revoked: true,
+                  lastSeen: '2026-12-01T10:00:00Z',
+                ),
               ]),
               onResume: (_) {},
               onRemove: (_) {},
@@ -700,7 +1087,13 @@ void _deviceControls() {
         MaterialApp(
           home: Scaffold(
             body: ConsoleView(
-              state: stateWith([const PairedDevice(id: 'd1', label: 'Phone')]),
+              state: stateWith([
+                const PairedDevice(
+                  id: 'd1',
+                  label: 'Phone',
+                  lastSeen: '2026-12-01T10:00:00Z',
+                ),
+              ]),
               onRename: (_) {},
               onRevoke: (_) {},
               onRemove: (_) {},
@@ -804,7 +1197,165 @@ void _serverIssuedCode() {
       expect(pairButtonText(0), 'Create first device');
       expect(pairButtonText(3), 'Add a device');
     });
+
+    test(
+      'a server without a certificate is not asked for its libraries',
+      () async {
+        // Over plain http the route is not served, and asking would send the
+        // operator token in the clear on every poll for a 404.
+        final dir = Directory.systemTemp.createTempSync('console-plain');
+        addTearDown(() => dir.deleteSync(recursive: true));
+        final asked = <Uri>[];
+        final server = SyncServer(
+          exe: null,
+          dir: dir.path,
+          tokens: const Tokens(metrics: 'sesame', operator: 'open'),
+          addr: '127.0.0.1:8099',
+          client: MockClient((request) async {
+            asked.add(request.url);
+            return http.Response('', 404);
+          }),
+          managedBy: () => false,
+        );
+
+        expect(await server.pairingState(), isNull);
+        expect(asked, isEmpty);
+      },
+    );
+
+    testWidgets('the window draws the code its own server issues', (
+      tester,
+    ) async {
+      // The window's own server has no system link. The token it issues
+      // here is the only copy, so failing after the request loses it.
+      final dir = Directory.systemTemp.createTempSync('console-pair');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final asked = <String>[];
+      final server = _UpServer(
+        dir.path,
+        MockClient((request) async {
+          asked.add('${request.method} ${request.url.path}');
+          if (request.method == 'POST' &&
+              request.url.path == '/operator/pairing') {
+            return http.Response(
+              jsonEncode({
+                'first': true,
+                'payload': pairingPayload('https://127.0.0.1:8099', 'issued'),
+              }),
+              200,
+            );
+          }
+          return http.Response('', 404);
+        }),
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          home: ConsoleScreen(
+            dir: dir.path,
+            configDir: dir.path,
+            addr: '127.0.0.1:8099',
+            environment: {'HOME': dir.path, 'XDG_DATA_HOME': ''},
+            server: server,
+          ),
+        ),
+      );
+      await tester.pump();
+
+      tester.widget<ConsoleView>(find.byType(ConsoleView)).onPair!();
+      await tester.pumpAndSettle();
+
+      expect(asked, contains('POST /operator/pairing'));
+      expect(find.text('Paste this into SummaReader'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('cancelling unused codes asks afresh and runs once at a time', (
+      tester,
+    ) async {
+      final dir = Directory.systemTemp.createTempSync('console-cancel');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      var devices = <Map<String, dynamic>>[
+        {'id': 'u1', 'label': 'A new device'},
+        {'id': 'u2', 'label': 'A new device'},
+      ];
+      Future<void>? hold;
+      final removed = <Object?>[];
+      final server = _UpServer(
+        dir.path,
+        MockClient((request) async {
+          final path = request.url.path;
+          if (path == '/overview') {
+            await hold;
+            return http.Response(jsonEncode({'devices': devices}), 200);
+          }
+          if (path == '/operator/remove') {
+            removed.add((jsonDecode(request.body) as Map)['device']);
+            return http.Response('{}', 200);
+          }
+          return http.Response('', 404);
+        }),
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          home: ConsoleScreen(
+            dir: dir.path,
+            configDir: dir.path,
+            addr: '127.0.0.1:8099',
+            environment: {'HOME': dir.path, 'XDG_DATA_HOME': ''},
+            server: server,
+          ),
+        ),
+      );
+      // The first refresh lists the network's addresses for real, which
+      // no pump finishes.
+      ConsoleView view() =>
+          tester.widget<ConsoleView>(find.byType(ConsoleView));
+      for (var i = 0; i < 100 && view().state.paired.isEmpty; i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 20)),
+        );
+        await tester.pump();
+      }
+      expect(view().state.paired.where((d) => d.unused), hasLength(2));
+
+      // A phone used u1 since the window last asked, and the removal is not
+      // one that can be taken back.
+      devices = [
+        {'id': 'u1', 'label': 'Phone', 'last_seen': '2026-11-30T10:00:00Z'},
+        {'id': 'u2', 'label': 'A new device'},
+      ];
+      final held = Completer<void>();
+      hold = held.future;
+      view().onCancelUnused!();
+      view().onCancelUnused!();
+      hold = null;
+      held.complete();
+      await tester.pump();
+      await tester.pump();
+
+      expect(removed, ['u2']);
+    });
   });
+}
+
+/// The window's own server, up and holding a certificate, answered by
+/// [client] rather than by a process this test would have to start.
+class _UpServer extends SyncServer {
+  _UpServer(String dir, http.Client client)
+    : super(
+        exe: null,
+        dir: dir,
+        tokens: const Tokens(metrics: 'sesame', operator: 'open'),
+        addr: '127.0.0.1:8099',
+        client: client,
+        managedBy: () => false,
+      );
+
+  @override
+  Future<bool> get running async => true;
+
+  @override
+  String? get fingerprint => 'ab' * 32;
 }
 
 /// The window's own convenience, which is not the systemd unit above it.
@@ -1039,8 +1590,30 @@ void _theTwoPages() {
       expect(find.text('Start at login'), findsNothing);
       // What is pressed rather than read stays with the card it acts on.
       expect(find.text('Start'), findsOneWidget);
-      expect(find.text('Open dashboard'), findsOneWidget);
+      expect(find.text('Open PocketBase dashboard'), findsOneWidget);
       expect(find.text('Create first device'), findsOneWidget);
+    });
+
+    testWidgets('a library with no devices is offered Add a device', (
+      tester,
+    ) async {
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: Scaffold(
+            body: ConsoleView(
+              state: ConsoleState(
+                dir: '/d',
+                addr: '127.0.0.1:8099',
+                running: true,
+                libraries: 1,
+                devices: 0,
+              ),
+            ),
+          ),
+        ),
+      );
+      expect(find.text('Add a device'), findsOneWidget);
+      expect(find.text('Create first device'), findsNothing);
     });
 
     testWidgets('one press reaches everything that moved', (tester) async {
@@ -1665,5 +2238,41 @@ void _leavingAField() {
         expect(find.text('8099'), findsWidgets, reason: nonsense);
       }
     });
+  });
+}
+
+/// On the web Enter arrives as a button's activation rather than the generic
+/// one, so a focused target has to answer both or the page ignores Enter.
+void _enterPresses() {
+  testWidgets('Enter presses a focused target as the web page sends it', (
+    tester,
+  ) async {
+    var pressed = 0;
+    // Modal, so the app's own Enter, which on this platform is the generic
+    // activation, cannot answer in its place.
+    final manager = ShortcutManager(
+      shortcuts: const {
+        SingleActivator(LogicalKeyboardKey.enter): ButtonActivateIntent(),
+      },
+      modal: true,
+    );
+    addTearDown(manager.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Shortcuts.manager(
+          manager: manager,
+          child: FocusableActivate(
+            onActivate: () => pressed++,
+            child: const Text('Delete'),
+          ),
+        ),
+      ),
+    );
+    Focus.of(tester.element(find.text('Delete'))).requestFocus();
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pump();
+
+    expect(pressed, 1);
   });
 }

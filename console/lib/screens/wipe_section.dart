@@ -5,13 +5,15 @@ import 'package:flutter/material.dart';
 import 'package:summareader_ui/summareader_ui.dart';
 
 import 'api.dart';
+import 'focusable.dart';
 import 'format.dart';
 import 'pairing_dialogs.dart';
 
-/// The web page's way to empty the library on the server, every synced entry
-/// and picture, with the devices left paired.
-///
-/// Only the page has it. The server deletes in the background and answers how
+/// The way to empty the server, from the web page and the window: every
+/// library with its entries and pictures, then every account with its paired
+/// devices, join codes and recovery code, so the server is as it was when new
+/// (`handleOperatorWipe`). Each device keeps its own library and must be
+/// connected again. The server deletes in the background and answers how
 /// far it has got, so the bar is the server's own count, and a reload halfway
 /// through — or another tab — finds the same deletion and follows it.
 class WipeSection extends StatefulWidget {
@@ -140,48 +142,13 @@ class _WipeSectionState extends State<WipeSection> {
 
   /// The typed word, or null when the dialog was closed without an answer.
   Future<String?> _askForTheWord() async {
-    final controller = TextEditingController();
     String? typed;
     await showConsoleDialog(
       context,
       'Delete synced data?',
-      Builder(
-        builder: (dialogContext) => Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Text(
-              'This deletes everything on this server: every library, every '
-              'paired device and the recovery code. Each device keeps its own '
-              'library and must be connected again. It cannot be undone.'
-              '\n\nType delete to confirm.',
-              style: Ar.bodyStyle(13.5, color: Ar.dim(0.7), height: 1.55),
-            ),
-            const SizedBox(height: 12),
-            ArField(
-              controller: controller,
-              background: Ar.neutral100,
-              autofocus: true,
-            ),
-            const SizedBox(height: 16),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.end,
-              children: [
-                PillButton(
-                  label: 'Delete',
-                  onTap: () {
-                    typed = controller.text;
-                    Navigator.of(dialogContext).pop();
-                  },
-                ),
-              ],
-            ),
-          ],
-        ),
-      ),
+      _WordBody(onAnswer: (word) => typed = word),
       done: false,
     );
-    controller.dispose();
     return typed;
   }
 
@@ -220,5 +187,68 @@ class _WipeSectionState extends State<WipeSection> {
         ],
       ],
     ),
+  );
+}
+
+/// The dialog's body. It owns its controller so that the controller lives as
+/// long as the field does, exit animation included.
+class _WordBody extends StatefulWidget {
+  const _WordBody({required this.onAnswer});
+
+  final ValueChanged<String> onAnswer;
+
+  @override
+  State<_WordBody> createState() => _WordBodyState();
+}
+
+class _WordBodyState extends State<_WordBody> {
+  final _controller = TextEditingController();
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  /// Enter in the field and the button answer alike; whether the word is the
+  /// right one is for the caller to say.
+  void _submit() {
+    // Only while still on top: the field stays mounted through the exit
+    // animation, and a second Enter would pop the page under the dialog.
+    if (!(ModalRoute.of(context)?.isCurrent ?? false)) return;
+    widget.onAnswer(_controller.text);
+    Navigator.of(context).pop();
+  }
+
+  @override
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    mainAxisSize: MainAxisSize.min,
+    children: [
+      Text(
+        'This deletes everything on this server: every library, every '
+        'paired device and the recovery code. Each device keeps its own '
+        'library and must be connected again. It cannot be undone.'
+        '\n\nType delete to confirm.',
+        style: Ar.bodyStyle(13.5, color: Ar.dim(0.7), height: 1.55),
+      ),
+      const SizedBox(height: 12),
+      ArField(
+        controller: _controller,
+        background: Ar.neutral100,
+        autofocus: true,
+        onSubmitted: (_) => _submit(),
+      ),
+      const SizedBox(height: 16),
+      Row(
+        mainAxisAlignment: MainAxisAlignment.end,
+        children: [
+          FocusableActivate(
+            onActivate: _submit,
+            child: PillButton(label: 'Delete', onTap: _submit),
+          ),
+        ],
+      ),
+    ],
   );
 }

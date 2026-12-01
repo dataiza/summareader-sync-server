@@ -27,12 +27,17 @@ class SettingsSection extends StatefulWidget {
     super.key,
     required this.api,
     required this.onUnauthorized,
+    this.omit = const {},
   });
 
   final ServerApi api;
 
   /// Called on a 401, so the screen can send the person back to sign in.
   final VoidCallback onUnauthorized;
+
+  /// Keys not drawn at all. The window edits the address in its own control,
+  /// and two editors for one value on one screen disagree.
+  final Set<String> omit;
 
   @override
   State<SettingsSection> createState() => _SettingsSectionState();
@@ -167,11 +172,12 @@ class _SettingsSectionState extends State<SettingsSection> {
               style: Ar.bodyStyle(13.5),
             )
           else ...[
-            for (final row in config.settings) ...[
-              _row(row),
-              const SizedBox(height: 14),
-            ],
-            if (config.settings.any((row) => row.editable))
+            for (final row in config.settings.where(
+              (row) => !widget.omit.contains(row.key),
+            )) ...[_row(row), const SizedBox(height: 14)],
+            if (config.settings.any(
+              (row) => row.editable && !widget.omit.contains(row.key),
+            ))
               PillButton(label: 'Save', height: 40, onTap: _save),
             if (_said case final said?) ...[
               const SizedBox(height: 10),
