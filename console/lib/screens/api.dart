@@ -176,18 +176,22 @@ class ServerApi {
   }
 
   /// Saves settings to the config file. Null when the server took them,
-  /// otherwise the sentence it gave, or one of ours.
-  Future<String?> saveConfig(
+  /// otherwise the sentence it gave, or one of ours, with the key the server
+  /// says it is about (null when it names none).
+  Future<(String, String?)?> saveConfig(
     Map<String, Object?> values, {
     VoidCallback? onUnauthorized,
   }) async {
     final (status, json) = await send('PUT', '/operator/config', values);
     if (status == 401) onUnauthorized?.call();
     if (status == 200) return null;
-    if (status == 0) return 'could not reach the server';
+    if (status == 0) return ('could not reach the server', null);
     final message = json?['error'];
-    if (message is String && message.isNotEmpty) return message;
-    return 'the server refused that ($status)';
+    final key = json?['key'];
+    if (message is String && message.isNotEmpty) {
+      return (message, key is String && key.isNotEmpty ? key : null);
+    }
+    return ('the server refused that ($status)', null);
   }
 
   Future<String?> _operate(String path, Map<String, String> body) async {

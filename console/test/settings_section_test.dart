@@ -27,7 +27,7 @@ List<Map<String, Object?>> _settings() => [
   _row('pair_idle_minutes', 15, editable: true),
   _row('name', 'Home', source: 'flag'),
   _row('dir', '/data', source: 'env'),
-  _row('operator_token', null, set: true),
+  _row('operator_token', null, source: 'env', set: true),
   _row('metrics_token', null, set: false),
   _row('tls_cert', '', source: 'file'),
 ];
@@ -81,7 +81,7 @@ void main() {
     expect(find.text('Set on the command line.'), findsOneWidget);
     expect(
       find.text('Set by the environment — on Kubernetes, the Helm chart.'),
-      findsOneWidget,
+      findsWidgets,
     );
     expect(
       find.text(
@@ -89,6 +89,11 @@ void main() {
         'or the command line.',
       ),
       findsOneWidget,
+    );
+    // The environment-sourced token names its owner too, and shows no value.
+    expect(
+      find.text('Set by the environment — on Kubernetes, the Helm chart.'),
+      findsNWidgets(2),
     );
     expect(find.text('Set'), findsOneWidget);
     expect(find.text('Not set'), findsOneWidget);
@@ -119,6 +124,28 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('http is set by the env'), findsOneWidget);
     expect(find.textContaining('Saved.'), findsNothing);
+  });
+
+  testWidgets('a 400 shows beside the field it is about', (tester) async {
+    await _pump(
+      tester,
+      putStatus: 400,
+      putBody: {'error': 'must be 1 to 1440', 'key': 'pair_idle_minutes'},
+    );
+    await tester.enterText(find.byType(TextField).at(2), '0');
+    await tester.tap(find.text('Save'));
+    await tester.pumpAndSettle();
+    final message = find.text('must be 1 to 1440');
+    expect(message, findsOneWidget);
+    // Between its own field and the next row's label, not under Save.
+    expect(
+      tester.getTopLeft(message).dy,
+      greaterThan(tester.getTopLeft(find.byType(TextField).at(2)).dy),
+    );
+    expect(
+      tester.getTopLeft(message).dy,
+      lessThan(tester.getTopLeft(find.text('Name')).dy),
+    );
   });
 
   testWidgets('a 401 on reading signs out', (tester) async {

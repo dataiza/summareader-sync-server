@@ -44,6 +44,7 @@ class _SettingsSectionState extends State<SettingsSection> {
   final _fields = <String, TextEditingController>{};
   String? _said;
   String? _error;
+  String? _errorKey;
 
   @override
   void initState() {
@@ -90,7 +91,8 @@ class _SettingsSectionState extends State<SettingsSection> {
     );
     if (!mounted) return;
     setState(() {
-      _error = error;
+      _error = error?.$1;
+      _errorKey = error?.$2;
       _said = error == null
           ? 'Saved. Takes effect when the server restarts.'
           : null;
@@ -104,6 +106,7 @@ class _SettingsSectionState extends State<SettingsSection> {
       _ when row.editable => null,
       'env' => 'Set by the environment — on Kubernetes, the Helm chart.',
       'flag' => 'Set on the command line.',
+      _ when row.set != null => null,
       _ =>
         'Change this on the machine itself: in the window, the config file '
             'or the command line.',
@@ -120,11 +123,11 @@ class _SettingsSectionState extends State<SettingsSection> {
           ArField(controller: _fields[row.key]!, background: Ar.neutral100)
         else ...[
           Text(shown, style: Ar.bodyStyle(13.5)),
-          // A token has no note: whoever owns it, there is nothing to say
-          // about changing it that the label has not.
-          if (row.set == null && note != null)
+          if (note != null)
             Text(note, style: Ar.bodyStyle(12.5, color: Ar.dim(0.6))),
         ],
+        if (_error != null && _errorKey == row.key)
+          Text(_error!, style: Ar.bodyStyle(12.5, color: Ar.accent800)),
       ],
     );
   }
@@ -160,7 +163,7 @@ class _SettingsSectionState extends State<SettingsSection> {
               const SizedBox(height: 10),
               Text(said, style: Ar.bodyStyle(13.5)),
             ],
-            if (_error case final error?) ...[
+            if (_error case final error? when _errorKey == null) ...[
               const SizedBox(height: 10),
               Text(error, style: Ar.bodyStyle(13.5, color: Ar.accent800)),
             ],
