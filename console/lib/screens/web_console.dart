@@ -156,7 +156,11 @@ class _WebConsoleState extends State<WebConsole> with WidgetsBindingObserver {
       );
     });
     await _refresh();
+    // A 401 on that first refresh has already logged out, and a timer started
+    // now would outlive the session.
+    if (!mounted || _api == null) return;
     _poll.start();
+    _idleCheck?.cancel();
     _idleCheck = Timer.periodic(
       const Duration(seconds: 30),
       (_) => _checkIdle(),
@@ -233,7 +237,8 @@ class _WebConsoleState extends State<WebConsole> with WidgetsBindingObserver {
     final (status, body) = await api.send('POST', '/operator/pairing', {
       'label': 'A new device',
     });
-    if (!mounted) return;
+    // A 401 logs out; its body must not outlive the session as an error.
+    if (!mounted || _api != api) return;
     final token = status == 200 ? _deviceToken(body?['payload']) : null;
     if (body == null || token == null) {
       final error = body?['error'];

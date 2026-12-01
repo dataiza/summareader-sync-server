@@ -372,7 +372,9 @@ once. Like the console's, the code carries no key: a device that has never
 seen this library still joins by scanning a code in SummaReader.
 
 A server built without the page (`scripts/build-web.sh` was not run before
-`go build`) serves a short note at `/` instead, and pairing goes through
+`go build`) serves a short note at `/` instead. Without the page, a library's
+first device is paired with `summareader-sync first-device` and later ones with
+a code from an app that is already paired; devices are managed with
 `summareader-sync devices` or the desktop console.
 
 The address in the code is `--public-url` when set, trimmed of a trailing

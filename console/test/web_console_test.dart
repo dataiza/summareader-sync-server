@@ -327,6 +327,20 @@ void main() {
     expect(find.text('Continue'), findsOneWidget);
   });
 
+  testWidgets('a 401 while pairing leaves no error behind', (tester) async {
+    final server = _Server()..devices = [];
+    await _open(tester, server: server);
+    await _login(tester, 'good');
+    server.password = 'changed';
+    await tester.tap(find.text('Create first device'));
+    await tester.pump();
+    await tester.pump();
+    expect(find.text('Continue'), findsOneWidget);
+    server.password = 'good';
+    await _login(tester, 'good');
+    expect(find.text('unauthorized'), findsNothing);
+  });
+
   testWidgets('two libraries: the refusal is shown', (tester) async {
     final server = _Server()
       ..pairAnswer = (

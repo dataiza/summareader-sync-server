@@ -23,6 +23,13 @@ command -v flutter >/dev/null || {
 # Nothing registers or serves a service worker, so the file is dead weight.
 rm -f console/build/web/flutter_service_worker.js
 
+# The page is built with dart2js and the local CanvasKit, so the browser loads
+# main.dart.js and one canvaskit variant only. The debug symbols and the
+# skwasm and wimp renderers are never requested, and together they added about
+# 40 MB to every server binary.
+rm -f console/build/web/canvaskit/skwasm* console/build/web/canvaskit/wimp*
+find console/build/web -name '*.symbols' -delete
+
 # Everything but the two committed files goes, so a file the last build made
 # and this one did not cannot linger in the binary.
 find webui -mindepth 1 -maxdepth 1 ! -name placeholder.html ! -name .gitignore -exec rm -rf {} +
