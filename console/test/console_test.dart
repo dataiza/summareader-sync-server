@@ -312,6 +312,11 @@ void main() {
   // one twice. With a library already on the server, offering to create a
   // first device again creates a second, unrelated one — which syncs nothing
   // and looks like it worked.
+  test('the pairing button knows whether there is already a library', () {
+    expect(pairButtonText(0), 'Create first device');
+    expect(pairButtonText(3), 'Add a device');
+  });
+
   test(
     'the pairing button asks the server when it can, else the last count',
     () {
@@ -326,10 +331,16 @@ void main() {
     },
   );
 
-  test('the pairing button knows whether there is already a library', () {
-    expect(pairButtonText(0), 'Create first device');
-    expect(pairButtonText(3), 'Add a device');
-  });
+  test(
+    'the library count is what the server says, else what devices prove',
+    () {
+      expect(knownLibraries(reported: 0, devices: 3, last: 1), 0);
+      expect(knownLibraries(reported: 2, devices: 0, last: 0), 2);
+      expect(knownLibraries(devices: 3, last: 0), greaterThanOrEqualTo(1));
+      expect(knownLibraries(devices: 0, last: 1), 1);
+      expect(knownLibraries(devices: 0, last: 0), 0);
+    },
+  );
 
   // Who owns the server, said in the one place that decides it. With a unit
   // installed the console drives systemctl and never starts a child of its

@@ -29,6 +29,12 @@ import 'tray.dart';
 /// Where the pairing button goes.
 enum PairRoute { server, firstDeviceLocally, explainAdd }
 
+/// How many libraries the window believes there are. What the server reports
+/// wins, even at zero. Over plain HTTP it reports nothing, and then a paired
+/// device is proof enough of a library; without that, the last answer stands.
+int knownLibraries({int? reported, required int devices, required int last}) =>
+    reported ?? (devices > 0 && last < 1 ? 1 : last);
+
 /// Who answers the pairing button. A server that is up and speaks https is
 /// asked, because it knows whether a library exists, which the window's
 /// device count does not: a library whose devices were all removed is still
@@ -440,6 +446,12 @@ class _ConsoleScreenState extends State<ConsoleScreen>
       unawaited(_askForLink(from: link!.address));
     }
 
+    final deviceCount = devices != null
+        ? devices.length
+        : metrics != null
+        ? gauge(metrics, 'summareader_server_devices').round()
+        : _state.devices;
+
     setState(() {
       _lan = lan;
       _state = ConsoleState(
@@ -448,13 +460,13 @@ class _ConsoleScreenState extends State<ConsoleScreen>
         running: running,
         managed: _server.managed,
         system: _server.system,
-        libraries: libraries ?? _state.libraries,
+        libraries: knownLibraries(
+          reported: libraries,
+          devices: deviceCount,
+          last: _state.libraries,
+        ),
         // The list is live and the metric up to a minute old, so the list wins.
-        devices: devices != null
-            ? devices.length
-            : metrics != null
-            ? gauge(metrics, 'summareader_server_devices').round()
-            : _state.devices,
+        devices: deviceCount,
         entries: metrics != null
             ? gauge(metrics, 'summareader_server_log_entries').round()
             : counted != null
