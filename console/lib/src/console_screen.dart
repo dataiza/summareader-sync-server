@@ -4,6 +4,7 @@ import 'dart:io';
 import 'dart:ui' show AppExitResponse;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:http/http.dart' as http;
 import 'package:http/io_client.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -40,6 +41,23 @@ Uri? ownServerUri({
 }) => !running || fingerprint == null
     ? null
     : Uri.parse('https://${addr.replaceFirst('0.0.0.0', '127.0.0.1')}');
+
+/// The web page's address as a person is to be given it, or null while there
+/// is none: it answers only over TLS. Unlike [ownServerUri], `0.0.0.0` becomes
+/// the first LAN address, so the copied address works from another machine.
+/// A system service's [link] is where that page is, whatever this window binds.
+String? webPageUrl({
+  required String addr,
+  required String? fingerprint,
+  required List<String> lan,
+  String? link,
+}) {
+  if (link != null) return '${link.replaceFirst(RegExp(r'/+$'), '')}/';
+  if (fingerprint == null) return null;
+  final (host, port) = splitBind(addr);
+  final shown = host == '0.0.0.0' ? (lan.firstOrNull ?? '127.0.0.1') : host;
+  return 'https://$shown:$port/';
+}
 
 /// Delete synced data for whichever server the window shows: the system
 /// service's link when there is one, else its own. Nothing when neither can be
@@ -1364,6 +1382,15 @@ class _ConsoleScreenState extends State<ConsoleScreen>
     done: _refresh,
   );
 
+  String? get _webPage => !_state.running
+      ? null
+      : webPageUrl(
+          addr: _server.addr,
+          fingerprint: _server.fingerprint,
+          lan: [for (final a in _lan) a.ip],
+          link: _server.link?.address,
+        );
+
   @override
   Widget build(BuildContext context) => ConsoleView(
     state: _state,
@@ -1387,6 +1414,14 @@ class _ConsoleScreenState extends State<ConsoleScreen>
     onAutostart: _setAutostart,
     onCopyPassword: () => copySecret(_server.tokens.operator),
     onChangePassword: _changePassword,
+    onCopyWebPage: switch (_webPage) {
+      final url? => () => Clipboard.setData(ClipboardData(text: url)),
+      null => null,
+    },
+    onOpenWebPage: switch (_webPage) {
+      final url? => () => launchUrl(Uri.parse(url)),
+      null => null,
+    },
     onInstallSystem: _server.exe == null ? null : _installSystem,
     onUninstallSystem: _server.exe == null ? null : _uninstallSystem,
     systemSettings: switch (_systemApi) {

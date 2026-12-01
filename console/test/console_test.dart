@@ -334,6 +334,81 @@ void main() {
     },
   );
 
+  group('the web page address', () {
+    test('the web page address is https on the bind host', () {
+      expect(
+        webPageUrl(addr: '127.0.0.1:8099', fingerprint: 'ab', lan: []),
+        'https://127.0.0.1:8099/',
+      );
+    });
+
+    test('0.0.0.0 gives a LAN address', () {
+      expect(
+        webPageUrl(addr: '0.0.0.0:8099', fingerprint: 'ab', lan: ['10.0.0.5']),
+        'https://10.0.0.5:8099/',
+      );
+      expect(
+        webPageUrl(addr: '0.0.0.0:8099', fingerprint: 'ab', lan: []),
+        'https://127.0.0.1:8099/',
+      );
+    });
+
+    test('no certificate, no web page', () {
+      expect(
+        webPageUrl(addr: '127.0.0.1:8099', fingerprint: null, lan: []),
+        isNull,
+      );
+    });
+
+    test("a system service's link wins", () {
+      expect(
+        webPageUrl(
+          addr: '127.0.0.1:8099',
+          fingerprint: null,
+          lan: [],
+          link: 'https://nas:8099',
+        ),
+        'https://nas:8099/',
+      );
+    });
+
+    for (final system in [false, true]) {
+      testWidgets('the buttons sit on How it is reached (system: $system)', (
+        tester,
+      ) async {
+        Future<void> pump({required bool on}) async {
+          await tester.pumpWidget(
+            MaterialApp(
+              home: Scaffold(
+                body: ConsoleView(
+                  key: ValueKey(on),
+                  state: const ConsoleState(
+                    dir: '/data',
+                    addr: '127.0.0.1:8099',
+                    password: 'abc',
+                  ),
+                  onCopyPassword: () {},
+                  onCopyWebPage: on ? () {} : null,
+                  onOpenWebPage: on ? () {} : null,
+                  systemSettings: system ? const SizedBox() : null,
+                ),
+              ),
+            ),
+          );
+          await tester.tap(find.text('Configuration'));
+          await tester.pumpAndSettle();
+        }
+
+        await pump(on: true);
+        expect(find.text('Copy web page address'), findsOneWidget);
+        expect(find.text('Open web page'), findsOneWidget);
+        await pump(on: false);
+        expect(find.text('Copy web page address'), findsNothing);
+        expect(find.text('Open web page'), findsNothing);
+      });
+    }
+  });
+
   test('the window offers Delete synced data for its own server', () {
     Uri? own(bool running, String? fp, [String addr = '127.0.0.1:8099']) =>
         ownServerUri(running: running, fingerprint: fp, addr: addr);

@@ -290,6 +290,8 @@ class ConsoleView extends StatefulWidget {
     this.onLogout,
     this.onCopyPassword,
     this.onChangePassword,
+    this.onCopyWebPage,
+    this.onOpenWebPage,
     this.onInstallSystem,
     this.onUninstallSystem,
     this.systemSettings,
@@ -346,6 +348,11 @@ class ConsoleView extends StatefulWidget {
   /// opens.
   final VoidCallback? onCopyPassword;
   final VoidCallback? onChangePassword;
+
+  /// The web page's address, for a person to paste or follow. Null hides the
+  /// button: the server is stopped or answers no page.
+  final VoidCallback? onCopyWebPage;
+  final VoidCallback? onOpenWebPage;
 
   /// Run from boot: each asks for administrator rights itself.
   final VoidCallback? onInstallSystem;
@@ -477,9 +484,13 @@ class _ConsoleViewState extends State<ConsoleView> {
         ? ConfigPage.reached
         : _config) {
       ConfigPage.reached => [
-        if (widget.systemSettings case final settings?)
-          settings
-        else ...[
+        if (widget.systemSettings case final settings?) ...[
+          // The settings below carry the password as a field of their own, so
+          // the address buttons have no password row to join.
+          if (_webPageButtons() case final buttons when buttons.isNotEmpty)
+            _card([_row('Web page', Wrap(spacing: 8, children: buttons))]),
+          settings,
+        ] else ...[
           _address(),
           ?widget.reachedExtra,
         ],
@@ -1000,6 +1011,23 @@ class _ConsoleViewState extends State<ConsoleView> {
           );
   }
 
+  List<Widget> _webPageButtons() => [
+    if (widget.onCopyWebPage != null)
+      PillButton(
+        label: 'Copy web page address',
+        icon: Icons.copy,
+        height: 34,
+        onTap: widget.onCopyWebPage,
+      ),
+    if (widget.onOpenWebPage != null)
+      PillButton(
+        label: 'Open web page',
+        icon: Icons.open_in_new,
+        height: 34,
+        onTap: widget.onOpenWebPage,
+      ),
+  ];
+
   Widget _address() {
     final (host, port) = splitBind(state.addr);
     return _section(
@@ -1082,6 +1110,7 @@ class _ConsoleViewState extends State<ConsoleView> {
                   height: 34,
                   onTap: widget.onChangePassword,
                 ),
+                ..._webPageButtons(),
               ],
             ),
             hint:
