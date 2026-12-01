@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -117,21 +118,42 @@ func installSystemService(exe, config, _ string) error {
 			return err
 		}
 	}
-	// Started again after a crash, as the unit's Restart=on-failure and the
+	// Started again after a crash or after serving ends with an error (exit
+	// code 1 from the handler), as the unit's Restart=on-failure and the
 	// daemon's KeepAlive do; the count starts over after a day.
 	if err := s.SetRecoveryActions([]mgr.RecoveryAction{
 		{Type: mgr.ServiceRestart, Delay: 5 * time.Second},
 	}, 24*60*60); err != nil {
 		return err
 	}
+	if err := s.SetRecoveryActionsOnNonCrashFailures(true); err != nil {
+		return err
+	}
 	return s.Start()
 }
 
-// protectDirectory leaves the library to LocalSystem and administrators.
-// ProgramData lets every user read what is in it, and the config file holds
-// the web page's password, the database every device's token hash.
+// protectDirectory makes dir, owned by Administrators and left to them and
+// LocalSystem. ProgramData lets every user read what is in it, and create
+// directories there: the config file holds the web page's password, and the
+// service runs as LocalSystem whatever binary it finds.
+//
+// A directory that is already there and owned by anybody else is refused
+// rather than taken over. Its owner could change its permissions back at
+// any time, and could have left anything in it.
 func protectDirectory(dir string) error {
-	sd, err := windows.SecurityDescriptorFromString("D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)")
+	if _, err := os.Lstat(dir); err == nil {
+		if err := checkOwner(dir); err != nil {
+			return err
+		}
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	sd, err := windows.SecurityDescriptorFromString("O:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)")
+	if err != nil {
+		return err
+	}
+	owner, _, err := sd.Owner()
 	if err != nil {
 		return err
 	}
@@ -140,8 +162,29 @@ func protectDirectory(dir string) error {
 		return err
 	}
 	return windows.SetNamedSecurityInfo(dir, windows.SE_FILE_OBJECT,
-		windows.DACL_SECURITY_INFORMATION|windows.PROTECTED_DACL_SECURITY_INFORMATION,
-		nil, nil, dacl, nil)
+		windows.OWNER_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION|
+			windows.PROTECTED_DACL_SECURITY_INFORMATION,
+		owner, nil, dacl, nil)
+}
+
+// checkOwner refuses dir unless LocalSystem or Administrators own it.
+func checkOwner(dir string) error {
+	sd, err := windows.GetNamedSecurityInfo(dir, windows.SE_FILE_OBJECT, windows.OWNER_SECURITY_INFORMATION)
+	if err != nil {
+		return err
+	}
+	owner, _, err := sd.Owner()
+	if err != nil {
+		return err
+	}
+	for _, trusted := range []windows.WELL_KNOWN_SID_TYPE{windows.WinLocalSystemSid, windows.WinBuiltinAdministratorsSid} {
+		if sid, err := windows.CreateWellKnownSid(trusted); err == nil && owner.Equals(sid) {
+			return nil
+		}
+	}
+	account, domain, _, _ := owner.LookupAccount("")
+	return fmt.Errorf("%s belongs to %s\\%s, not to Administrators; remove it, "+
+		"or make Administrators its owner, and install again", dir, domain, account)
 }
 
 // stopAndWait asks the service to stop and waits until it has, or 30

@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -240,11 +241,18 @@ func installSystem(cmd *cobra.Command, http, exe, copyFrom, passwordOut, config 
 	if err != nil {
 		return err
 	}
-	// Made and closed to other users before the password is written in it.
+	// Made and closed to other users before the password is written in it,
+	// and the binary's directory too, which the service runs from. Chmod as
+	// well, for a directory that was already there with wider permissions.
+	for _, dir := range []string{dataDir, filepath.Dir(systemBinary())} {
+		if err := protectDirectory(dir); err != nil {
+			return err
+		}
+	}
 	if err := os.MkdirAll(dataDir, 0o700); err != nil {
 		return err
 	}
-	if err := protectDirectory(dataDir); err != nil {
+	if err := os.Chmod(dataDir, 0o700); err != nil {
 		return err
 	}
 	if copyFrom != "" {
@@ -267,6 +275,12 @@ func installSystem(cmd *cobra.Command, http, exe, copyFrom, passwordOut, config 
 	if err != nil {
 		return err
 	}
+	// The certificate may be from before, copied or installed earlier, so it
+	// says nothing about this start. Success has to mean running: the window
+	// takes it to.
+	if err := waitForRunning(10 * time.Second); err != nil {
+		return err
+	}
 	address := serviceAddress(cfg.HTTP)
 	if passwordOut != "" {
 		return writePasswordFile(passwordOut, address, cfg.OperatorToken, fp)
@@ -274,8 +288,32 @@ func installSystem(cmd *cobra.Command, http, exe, copyFrom, passwordOut, config 
 	out := cmd.OutOrStdout()
 	fmt.Fprintf(out, "Installed and started: %s serve --config=%s\n", systemBinary(), config)
 	printPassword(out, address, cfg.OperatorToken, fp)
-	fmt.Fprintf(out, "To read the password again: sudo cat %s\n", config)
+	if runtime.GOOS == "windows" {
+		fmt.Fprintf(out, "To read the password again, as administrator: type \"%s\"\n", config)
+	} else {
+		fmt.Fprintf(out, "To read the password again: sudo cat '%s'\n", config)
+	}
 	return nil
+}
+
+// waitForRunning is whether the system service runs, asked until it does or
+// the limit passes: a service manager says started before the server is.
+func waitForRunning(limit time.Duration) error {
+	deadline := time.Now().Add(limit)
+	for {
+		s, err := serviceStatusOf(true)
+		if err == nil && s.Running {
+			return nil
+		}
+		if time.Now().After(deadline) {
+			if err != nil {
+				return err
+			}
+			return fmt.Errorf("the service was installed, but is not running after %s; "+
+				"see `summareader-sync service status --system` and its log", limit)
+		}
+		time.Sleep(500 * time.Millisecond)
+	}
 }
 
 // printPassword says how to reach the web page. The password is printed on
@@ -312,18 +350,18 @@ func writePasswordFile(path, address, password, fingerprint string) error {
 		return err
 	}
 	_, err = f.Write(append(encoded, '\n'))
+	// On the open file, not the path: by name, root would follow whatever
+	// link had been put in its place since.
+	for _, name := range []string{"SUDO_UID", "PKEXEC_UID"} {
+		if uid, cerr := strconv.Atoi(os.Getenv(name)); err == nil && cerr == nil {
+			err = f.Chown(uid, -1)
+			break
+		}
+	}
 	if cerr := f.Close(); err == nil {
 		err = cerr
 	}
-	if err != nil {
-		return err
-	}
-	for _, name := range []string{"SUDO_UID", "PKEXEC_UID"} {
-		if uid, err := strconv.Atoi(os.Getenv(name)); err == nil {
-			return os.Chown(path, uid, -1)
-		}
-	}
-	return nil
+	return err
 }
 
 // serviceAddress is where the web page is, from the address the server binds:
@@ -399,7 +437,12 @@ func copyBinary(from, to string) error {
 	if err := os.MkdirAll(filepath.Dir(to), 0o755); err != nil {
 		return err
 	}
+	// Removed first, so a file somebody else put there is not the one
+	// written into and run.
 	tmp := to + ".new"
+	if err := os.Remove(tmp); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
 	if err := copyFile(from, tmp, 0o755); err != nil {
 		return err
 	}

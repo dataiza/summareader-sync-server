@@ -35,7 +35,9 @@ func (h serviceHandler) Execute(_ []string, requests <-chan svc.ChangeRequest, c
 	for {
 		select {
 		case err := <-served:
-			log.Print(err)
+			if err != nil {
+				log.Print(err)
+			}
 			return false, 1
 		case r := <-requests:
 			switch r.Cmd {

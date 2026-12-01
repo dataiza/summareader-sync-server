@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -322,6 +323,11 @@ func TestServicePasswordOut(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "out.json")
 	if err := os.WriteFile(path, []byte("stale"), 0o644); err != nil {
 		t.Fatal(err)
+	}
+	// Handed to whoever ran sudo, which here is the owner already: the
+	// chown runs on the open file without failing.
+	if runtime.GOOS != "windows" {
+		t.Setenv("SUDO_UID", strconv.Itoa(os.Getuid()))
 	}
 	if err := writePasswordFile(path, "https://127.0.0.1:8099", "pw", "ab12"); err != nil {
 		t.Fatal(err)
