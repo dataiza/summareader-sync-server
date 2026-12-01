@@ -6,6 +6,7 @@ import 'package:summareader_sync_console/screens/api.dart';
 import 'package:summareader_sync_console/screens/console_view.dart';
 import 'package:summareader_sync_console/screens/pairing.dart';
 import 'package:summareader_sync_console/screens/pairing_dialogs.dart';
+import 'package:summareader_ui/summareader_ui.dart';
 
 ConsoleState _web({List<PairedDevice> paired = const []}) => ConsoleState(
   dir: '',
@@ -30,6 +31,7 @@ Future<void> _show(
 );
 
 void main() {
+  _qrIsDarkOnLight();
   testWidgets('the web page draws no desktop control', (tester) async {
     await _show(tester, _web(), onLogout: () {});
     for (final text in [
@@ -179,8 +181,10 @@ void main() {
       await enlarge(tester);
       expect(find.byType(PairingQr), findsNWidgets(2));
       final big = tester.getSize(find.byType(PairingQr).last);
-      expect(big.width, greaterThanOrEqualTo(400));
-      expect(big.height, greaterThanOrEqualTo(400));
+      // 0.4 of the 800 shorter side, less the frame's padding: large enough
+      // for a camera across a desk, and not the whole screen.
+      expect(big.width, inInclusiveRange(300, 320));
+      expect(big.height, inInclusiveRange(300, 320));
       expect(find.text('Click anywhere to close'), findsOneWidget);
     });
 
@@ -227,4 +231,25 @@ void main() {
       expect(codes.last.data, codes.first.data);
     });
   });
+}
+
+/// A camera reads dark squares on a light ground. The dark theme reverses the
+/// neutral ramp, and a code drawn from it came out light on dark, which phones
+/// did not recognise.
+void _qrIsDarkOnLight() {
+  for (final brightness in Brightness.values) {
+    testWidgets('the pairing code is black on white in $brightness', (
+      tester,
+    ) async {
+      Ar.use(brightness);
+      addTearDown(() => Ar.use(Brightness.light));
+      await tester.pumpWidget(
+        const MaterialApp(home: PairingQr(data: 'x', size: 180)),
+      );
+      final qr = tester.widget<QrImageView>(find.byType(QrImageView));
+      expect(qr.backgroundColor, const Color(0xFFFFFFFF));
+      expect(qr.eyeStyle.color, const Color(0xFF000000));
+      expect(qr.dataModuleStyle.color, const Color(0xFF000000));
+    });
+  }
 }

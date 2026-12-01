@@ -246,7 +246,7 @@ class _TokenBodyState extends State<_TokenBody> {
               Container(
                 padding: const EdgeInsets.all(10),
                 decoration: BoxDecoration(
-                  color: Ar.neutral100,
+                  color: PairingQr.ground,
                   borderRadius: BorderRadius.circular(Ar.radiusSm),
                 ),
                 child: FocusableActivate(
@@ -444,27 +444,30 @@ class PairingQr extends StatelessWidget {
   final String data;
   final double size;
 
+  /// Black on white in both themes, and never taken from the palette. The
+  /// dark theme reverses the neutral ramp, so a code drawn from it came out
+  /// light on dark, which phone cameras did not recognise as a code at all.
+  static const ground = Color(0xFFFFFFFF);
+  static const ink = Color(0xFF000000);
+
   @override
   Widget build(BuildContext context) => QrImageView(
     data: data,
     size: size,
-    // Drawn on the light neutral rather than on the paper ground: a camera
-    // reads a code faster off the highest contrast it can get, and the
-    // ground here is not white.
-    backgroundColor: Ar.neutral100,
-    eyeStyle: QrEyeStyle(eyeShape: QrEyeShape.square, color: Ar.neutral900),
-    dataModuleStyle: QrDataModuleStyle(
+    backgroundColor: ground,
+    eyeStyle: const QrEyeStyle(eyeShape: QrEyeShape.square, color: ink),
+    dataModuleStyle: const QrDataModuleStyle(
       dataModuleShape: QrDataModuleShape.square,
-      color: Ar.neutral900,
+      color: ink,
     ),
   );
 }
 
 /// Shows the code large over the pairing dialog, for a camera that is further
-/// away than the small one allows. 0.8 of the shorter side fits the screen
-/// and is more than half of it.
+/// away than the small one allows. 0.4 of the shorter side is plenty for a
+/// phone held across a desk, and leaves the dialog behind it in view.
 Future<void> _enlarge(BuildContext context, String payload) {
-  final side = MediaQuery.sizeOf(context).shortestSide * 0.8;
+  final side = MediaQuery.sizeOf(context).shortestSide * 0.4;
   return showDialog<void>(
     context: context,
     builder: (context) => Focus(
@@ -485,7 +488,7 @@ Future<void> _enlarge(BuildContext context, String payload) {
               Container(
                 padding: const EdgeInsets.all(10),
                 decoration: BoxDecoration(
-                  color: Ar.neutral100,
+                  color: PairingQr.ground,
                   borderRadius: BorderRadius.circular(Ar.radiusSm),
                 ),
                 child: PairingQr(data: payload, size: side - 20),

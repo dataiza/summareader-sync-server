@@ -3,6 +3,10 @@
 The version a release is tagged with is the one in `version.go`, and the
 release workflow refuses to publish without a section here that names it.
 
+## Unreleased
+
+- The pairing QR code is drawn black on white in the dark theme too. It was drawn light on dark there, and phone cameras did not recognise it. Clicked, it opens at 0.4 of the screen's shorter side rather than 0.8.
+
 ## 3.5.0
 
 - The pairing QR code can be clicked, or reached with Tab and opened with Enter or Space, to show it large over the dialog, in the window and on the web page. A click anywhere or Escape closes it again.
