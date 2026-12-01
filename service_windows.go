@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/binary"
 	"errors"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -142,8 +143,9 @@ const protectedSDDL = "O:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)"
 // protectDirectory makes dir with protectedSDDL in the one call, so there is
 // no moment when it carries ProgramData's permissions and somebody else can
 // put a file or a directory of their own in it. One that is already there
-// must pass existingDirectoryOK; it then gets the same owner and permissions
-// again.
+// must pass existingDirectoryOK, read from a handle to the directory itself,
+// and is then left as it is: it already has an owner and permissions only an
+// administrator could have given it.
 func protectDirectory(dir string) error {
 	sd, err := windows.SecurityDescriptorFromString(protectedSDDL)
 	if err != nil {
@@ -162,34 +164,44 @@ func protectDirectory(dir string) error {
 	if !errors.Is(err, windows.ERROR_ALREADY_EXISTS) {
 		return err
 	}
-	info, err := os.Lstat(dir)
+	// The handle is to whatever is at dir, not to where a junction there
+	// points, so the type and the security read are of the same object.
+	// What install writes afterwards goes in by name; that is safe once dir
+	// is an Administrators' directory with its own permissions, since other
+	// users can neither change it nor remove it from ProgramData.
+	h, err := windows.CreateFile(path, windows.READ_CONTROL,
+		windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE, nil,
+		windows.OPEN_EXISTING, windows.FILE_FLAG_BACKUP_SEMANTICS|windows.FILE_FLAG_OPEN_REPARSE_POINT, 0)
 	if err != nil {
 		return err
 	}
-	if err := existingDirectoryOK(dir, info.Mode(), func() (string, bool, bool, error) {
-		return directorySecurity(dir)
-	}); err != nil {
+	defer windows.CloseHandle(h)
+	var info windows.ByHandleFileInformation
+	if err := windows.GetFileInformationByHandle(h, &info); err != nil {
 		return err
 	}
-	owner, _, err := sd.Owner()
-	if err != nil {
-		return err
-	}
-	dacl, _, err := sd.DACL()
-	if err != nil {
-		return err
-	}
-	return windows.SetNamedSecurityInfo(dir, windows.SE_FILE_OBJECT,
-		windows.OWNER_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION|
-			windows.PROTECTED_DACL_SECURITY_INFORMATION,
-		owner, nil, dacl, nil)
+	return existingDirectoryOK(dir, handleMode(info.FileAttributes), func() (string, bool, bool, error) {
+		return directorySecurity(h)
+	})
 }
 
-// directorySecurity is who owns dir, whether that is LocalSystem or
-// Administrators, and whether its permissions are its own rather than
-// inherited, as they are on a directory protectDirectory made.
-func directorySecurity(dir string) (string, bool, bool, error) {
-	sd, err := windows.GetNamedSecurityInfo(dir, windows.SE_FILE_OBJECT,
+// handleMode is the type existingDirectoryOK expects, from a handle's
+// attributes: a reparse point of any kind is not a plain directory.
+func handleMode(attrs uint32) fs.FileMode {
+	switch {
+	case attrs&windows.FILE_ATTRIBUTE_REPARSE_POINT != 0:
+		return fs.ModeIrregular
+	case attrs&windows.FILE_ATTRIBUTE_DIRECTORY != 0:
+		return fs.ModeDir
+	}
+	return 0
+}
+
+// directorySecurity is who owns the directory h is open on, whether that is
+// LocalSystem or Administrators, and whether its permissions are its own
+// rather than inherited, as they are on a directory protectDirectory made.
+func directorySecurity(h windows.Handle) (string, bool, bool, error) {
+	sd, err := windows.GetSecurityInfo(h, windows.SE_FILE_OBJECT,
 		windows.OWNER_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION)
 	if err != nil {
 		return "", false, false, err

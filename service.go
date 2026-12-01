@@ -298,10 +298,9 @@ func installSystem(cmd *cobra.Command, http, exe, copyFrom, passwordOut, config 
 
 // existingDirectoryOK decides whether a system service may take over a
 // directory that was already there before install made it. Only a plain
-// directory: a junction or a link is followed by everything that checks or
-// protects it, so its target would pass the checks and take the
-// permissions, and whoever made it could then swap in a directory of their
-// own. Only one LocalSystem or Administrators own: any other owner could
+// directory: what install writes there goes through a junction or a link to
+// wherever it points, and whoever made it could point it at a directory of
+// their own. Only one LocalSystem or Administrators own: any other owner could
 // change its permissions back. And only one whose permissions are its own,
 // as on one an earlier install made: one that inherited them could have had
 // anything put in it by anybody. security is asked only of a plain
