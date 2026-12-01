@@ -386,24 +386,37 @@ func TestServiceAddress(t *testing.T) {
 
 // A directory somebody else made where the Windows service's will be is not
 // taken over: not when it is a junction or a link, whose target would be
-// checked and protected instead, nor when another account owns it.
+// checked and protected instead, nor when another account owns it, nor when
+// its permissions are inherited, as on one an earlier install did not make.
 func TestServiceExistingDirectory(t *testing.T) {
-	trusted := func() (string, bool, error) { return "", true, nil }
+	security := func(owner string, trusted, protected bool) func() (string, bool, bool, error) {
+		return func() (string, bool, bool, error) { return owner, trusted, protected, nil }
+	}
+	for _, c := range []struct {
+		name               string
+		trusted, protected bool
+		refusal            string
+	}{
+		{"ours", true, true, ""},
+		{"another owner", false, true, `PC\mallory`},
+		{"inherited", true, false, "not made by this install"},
+	} {
+		err := existingDirectoryOK("d", fs.ModeDir|0o700, security(`PC\mallory`, c.trusted, c.protected))
+		switch {
+		case c.refusal == "" && err != nil:
+			t.Errorf("%s: %v", c.name, err)
+		case c.refusal != "" && (err == nil || !strings.Contains(err.Error(), c.refusal)):
+			t.Errorf("%s: %v", c.name, err)
+		}
+	}
 	asked := false
-	other := func() (string, bool, error) { asked = true; return `PC\mallory`, false, nil }
-	if err := existingDirectoryOK("d", fs.ModeDir|0o700, trusted); err != nil {
-		t.Errorf("plain, trusted: %v", err)
-	}
-	if err := existingDirectoryOK("d", fs.ModeDir|0o700, other); err == nil || !strings.Contains(err.Error(), "mallory") {
-		t.Errorf("plain, another owner: %v", err)
-	}
-	asked = false
+	other := func() (string, bool, bool, error) { asked = true; return "", true, true, nil }
 	for _, mode := range []fs.FileMode{fs.ModeIrregular, fs.ModeSymlink, fs.ModeDir | fs.ModeSymlink, 0} {
 		if err := existingDirectoryOK("d", mode, other); err == nil || !strings.Contains(err.Error(), "not a plain directory") {
 			t.Errorf("%v: %v", mode, err)
 		}
 	}
 	if asked {
-		t.Error("the owner of something that is not a plain directory was asked for")
+		t.Error("the security of something that is not a plain directory was asked for")
 	}
 }

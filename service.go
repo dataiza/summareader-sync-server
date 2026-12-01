@@ -301,20 +301,26 @@ func installSystem(cmd *cobra.Command, http, exe, copyFrom, passwordOut, config 
 // directory: a junction or a link is followed by everything that checks or
 // protects it, so its target would pass the checks and take the
 // permissions, and whoever made it could then swap in a directory of their
-// own. And only one LocalSystem or Administrators own, as owner asks: any
-// other owner could change its permissions back, and could have left
-// anything in it.
-func existingDirectoryOK(dir string, mode fs.FileMode, owner func() (string, bool, error)) error {
+// own. Only one LocalSystem or Administrators own: any other owner could
+// change its permissions back. And only one whose permissions are its own,
+// as on one an earlier install made: one that inherited them could have had
+// anything put in it by anybody. security is asked only of a plain
+// directory, so that nothing behind a junction is read.
+func existingDirectoryOK(dir string, mode fs.FileMode, security func() (owner string, trusted, protected bool, err error)) error {
 	if mode.Type() != fs.ModeDir {
 		return fmt.Errorf("%s is already there and is not a plain directory; remove it and install again", dir)
 	}
-	name, trusted, err := owner()
+	owner, trusted, protected, err := security()
 	if err != nil {
 		return err
 	}
 	if !trusted {
 		return fmt.Errorf("%s belongs to %s, not to Administrators; remove it, "+
-			"or make Administrators its owner, and install again", dir, name)
+			"or make Administrators its owner, and install again", dir, owner)
+	}
+	if !protected {
+		return fmt.Errorf("%s is already there and was not made by this install, so others "+
+			"may have put things in it; remove or move it, and install again", dir)
 	}
 	return nil
 }

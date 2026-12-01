@@ -6,7 +6,6 @@ import (
 	"encoding/base64"
 	"encoding/binary"
 	"errors"
-	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -15,6 +14,7 @@ import (
 	"syscall"
 	"time"
 	"unicode/utf16"
+	"unsafe"
 
 	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/registry"
@@ -132,31 +132,43 @@ func installSystemService(exe, config, _ string) error {
 	return s.Start()
 }
 
-// protectDirectory makes dir, owned by Administrators and left to them and
-// LocalSystem. ProgramData lets every user read what is in it, and create
-// directories there: the config file holds the web page's password, and the
-// service runs as LocalSystem whatever binary it finds.
-//
-// Made with Mkdir rather than looked for first, so nobody can put one there
-// in between. One that is already there must be a plain directory owned by
-// LocalSystem or Administrators (see existingDirectoryOK), else it is refused
-// rather than taken over.
+// The library's and the binary's directories: owned by Administrators,
+// left to them and LocalSystem, and nothing inherited from ProgramData, which
+// lets every user read what is in it and create things there. The config
+// file holds the web page's password, and the service runs as LocalSystem
+// whatever binary it finds.
+const protectedSDDL = "O:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)"
+
+// protectDirectory makes dir with protectedSDDL in the one call, so there is
+// no moment when it carries ProgramData's permissions and somebody else can
+// put a file or a directory of their own in it. One that is already there
+// must pass existingDirectoryOK; it then gets the same owner and permissions
+// again.
 func protectDirectory(dir string) error {
-	if err := os.Mkdir(dir, 0o700); errors.Is(err, fs.ErrExist) {
-		info, err := os.Lstat(dir)
-		if err != nil {
-			return err
-		}
-		if err := existingDirectoryOK(dir, info.Mode(), func() (string, bool, error) {
-			return directoryOwner(dir)
-		}); err != nil {
-			return err
-		}
-	} else if err != nil {
+	sd, err := windows.SecurityDescriptorFromString(protectedSDDL)
+	if err != nil {
 		return err
 	}
-	sd, err := windows.SecurityDescriptorFromString("O:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)")
+	path, err := windows.UTF16PtrFromString(dir)
 	if err != nil {
+		return err
+	}
+	attrs := windows.SecurityAttributes{SecurityDescriptor: sd}
+	attrs.Length = uint32(unsafe.Sizeof(attrs))
+	err = windows.CreateDirectory(path, &attrs)
+	if err == nil {
+		return nil
+	}
+	if !errors.Is(err, windows.ERROR_ALREADY_EXISTS) {
+		return err
+	}
+	info, err := os.Lstat(dir)
+	if err != nil {
+		return err
+	}
+	if err := existingDirectoryOK(dir, info.Mode(), func() (string, bool, bool, error) {
+		return directorySecurity(dir)
+	}); err != nil {
 		return err
 	}
 	owner, _, err := sd.Owner()
@@ -173,24 +185,31 @@ func protectDirectory(dir string) error {
 		owner, nil, dacl, nil)
 }
 
-// directoryOwner is who owns dir, and whether that is LocalSystem or
-// Administrators.
-func directoryOwner(dir string) (string, bool, error) {
-	sd, err := windows.GetNamedSecurityInfo(dir, windows.SE_FILE_OBJECT, windows.OWNER_SECURITY_INFORMATION)
+// directorySecurity is who owns dir, whether that is LocalSystem or
+// Administrators, and whether its permissions are its own rather than
+// inherited, as they are on a directory protectDirectory made.
+func directorySecurity(dir string) (string, bool, bool, error) {
+	sd, err := windows.GetNamedSecurityInfo(dir, windows.SE_FILE_OBJECT,
+		windows.OWNER_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION)
 	if err != nil {
-		return "", false, err
+		return "", false, false, err
 	}
+	control, _, err := sd.Control()
+	if err != nil {
+		return "", false, false, err
+	}
+	protected := control&windows.SE_DACL_PROTECTED != 0
 	owner, _, err := sd.Owner()
 	if err != nil {
-		return "", false, err
+		return "", false, false, err
 	}
 	for _, trusted := range []windows.WELL_KNOWN_SID_TYPE{windows.WinLocalSystemSid, windows.WinBuiltinAdministratorsSid} {
 		if sid, err := windows.CreateWellKnownSid(trusted); err == nil && owner.Equals(sid) {
-			return "", true, nil
+			return "", true, protected, nil
 		}
 	}
 	account, domain, _, _ := owner.LookupAccount("")
-	return domain + `\` + account, false, nil
+	return domain + `\` + account, false, protected, nil
 }
 
 // stopAndWait asks the service to stop and waits until it has, or 30
