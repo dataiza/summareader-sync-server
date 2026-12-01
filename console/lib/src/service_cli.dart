@@ -1,7 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
-import 'config.dart' show configPath, saveConfig;
+import 'config.dart' show configPath, readConfig, saveConfig;
 import 'service.dart';
 
 /// How a command is run. A parameter so a test can answer for the server.
@@ -110,7 +110,11 @@ bool oldUnit(String unit) =>
 ///
 /// Not async, so the file is written before this returns: the window reads
 /// its tokens straight after.
-Future<void> migrateOldUnit(
+///
+/// Completes with the tokens the file holds once the command has run. A unit
+/// the install script wrote carries none, and the command makes them, so the
+/// ones the window read before it are not the server's.
+Future<Tokens> migrateOldUnit(
   String unit, {
   required String configDir,
   required String exe,
@@ -127,5 +131,7 @@ Future<void> migrateOldUnit(
     ])
       if (value.isNotEmpty) key: value,
   });
-  return cli.install(system: false, config: configPath(configDir), exe: exe);
+  return cli
+      .install(system: false, config: configPath(configDir), exe: exe)
+      .then((_) => resolveTokens(readConfig(configDir), ''));
 }

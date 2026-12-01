@@ -51,7 +51,6 @@ String? runningImage([Map<String, String>? environment]) {
   return named != null && named.isNotEmpty ? named : null;
 }
 
-
 /// Asks what the newest release is. An interface so a test can answer.
 abstract class Updates {
   /// The newest release, or null when this one is already it.

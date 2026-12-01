@@ -545,11 +545,11 @@ journalctl --user -u summareader-sync -f
 sudo loginctl enable-linger "$USER"    # or it stops when you log out
 ```
 
-`scripts/summareader-sync.service` is the template the installer script fills
-in — edit that rather than the installed copy, which is overwritten on the next
-install. `service install` and the console write their unit directly and do
-not read that template; `service uninstall` and turning the switch off remove
-what they wrote.
+The script installs the binary and then runs `service install --user`, with
+the library it chose written into the config file beside it, so the unit it
+leaves is the same one the command and the console write. Edit the config file
+rather than the unit, which is overwritten on the next install; `service
+uninstall` and turning the switch off remove it.
 
 The Docker path installed by `install.sh --docker` has no unit at all:
 `restart: unless-stopped` and an enabled `docker.service` already bring the

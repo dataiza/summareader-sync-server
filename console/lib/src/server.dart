@@ -262,11 +262,17 @@ class SyncServer {
     }
     // The file is what the server reads, so it has to hold the address and
     // both tokens first. Then the window holds what the file holds: a password
-    // somebody edited in by hand is the one the server will answer to.
-    tokens = resolveTokens(
-      ensureConfig(configDir, addr: addr, dataDir: dir, tokens: tokens),
-      '',
+    // somebody edited in by hand is the one the server will answer to. The
+    // address too, unless a flag gave it: the page saves `http` to the file
+    // for the next start, and this is that start.
+    final file = ensureConfig(
+      configDir,
+      addr: addr,
+      dataDir: dir,
+      tokens: tokens,
     );
+    tokens = resolveTokens(file, '');
+    if (!httpFlag) addr = (file['http'] as String?) ?? addr;
     if (managed) {
       await (cli?.start(system: false) ?? systemctl(['start', unitName]));
       return;

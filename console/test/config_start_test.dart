@@ -176,6 +176,29 @@ void main() {
     expect(readConfig(dir.path)['http'], '0.0.0.0:9999');
   });
 
+  // The page saves `http` to the file and says it takes effect at the next
+  // start; that start has to listen where the file now says.
+  test('start takes the address the file says', () async {
+    saveConfig(dir.path, {'http': '0.0.0.0:9000'});
+    SyncServer server({required bool httpFlag}) => SyncServer(
+      exe: null,
+      dir: dir.path,
+      httpFlag: httpFlag,
+      tokens: const Tokens(metrics: 'm', operator: 'o'),
+      addr: '127.0.0.1:8099',
+      managedBy: () => false,
+    );
+
+    final fromFile = server(httpFlag: false);
+    await expectLater(fromFile.start(), throwsException);
+    expect(fromFile.addr, '0.0.0.0:9000');
+
+    // A flag somebody typed still wins over the file.
+    final flagged = server(httpFlag: true);
+    await expectLater(flagged.start(), throwsException);
+    expect(flagged.addr, '127.0.0.1:8099');
+  });
+
   group('changing the web page password', () {
     SyncServer serverWith(String operator) => SyncServer(
       exe: null,

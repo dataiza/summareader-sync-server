@@ -165,11 +165,11 @@ class _ConsoleScreenState extends State<ConsoleScreen>
     // would leave the tokens in a unit for as long as nobody touched either.
     final unit = installedUnit();
     if (oldUnit(unit)) {
-      _migrated = _migrate(
-        unit,
-        exe,
-        cli,
-      ).catchError((Object e) => _fail(e)).then((_) => _refresh());
+      _migrated = _migrate(unit, exe, cli)
+          // The command may have made the tokens; see [migrateOldUnit].
+          .then<void>((tokens) => _server.tokens = tokens)
+          .catchError((Object e) => _fail(e))
+          .then((_) => _refresh());
     }
 
     // A service installed on an earlier run owns the server, and its address
@@ -605,7 +605,7 @@ class _ConsoleScreenState extends State<ConsoleScreen>
   /// Everything up to [migrateOldUnit]'s file write runs before this first
   /// awaits, so the file holds the unit's tokens by the time initState reads
   /// them; only the command itself is waited for.
-  Future<void> _migrate(String unit, String? console, ServiceCli? cli) async {
+  Future<Tokens> _migrate(String unit, String? console, ServiceCli? cli) async {
     final exe = _unitExe(console);
     if (cli == null || exe == null) {
       throw cli == null
@@ -615,7 +615,12 @@ class _ConsoleScreenState extends State<ConsoleScreen>
             )
           : _noneOutside;
     }
-    await migrateOldUnit(unit, configDir: widget.configDir, exe: exe, cli: cli);
+    return migrateOldUnit(
+      unit,
+      configDir: widget.configDir,
+      exe: exe,
+      cli: cli,
+    );
   }
 
   ServiceConfig _serviceConfig({String? addr, bool? docker}) {

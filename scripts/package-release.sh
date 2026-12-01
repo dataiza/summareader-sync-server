@@ -133,7 +133,6 @@ headless)
       # container; shipping an installer that cannot work would be worse than
       # shipping none, and the README must not describe one either.
       cp scripts/install.sh "$dir/"
-      cp "scripts/$name.service" "$dir/"
       cat scripts/release/README.systemd.md >>"$dir/README.md"
     fi
     cat scripts/release/README.tail.md >>"$dir/README.md"

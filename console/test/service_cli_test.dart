@@ -143,6 +143,31 @@ void main() {
       expect(readConfig(dir.path)['dir'], dir.path);
     });
 
+    // A unit the install script wrote carries no tokens, and the command
+    // makes them while it installs. The window has to hold those, not the
+    // ones it made up in memory before the command ran.
+    test('returns the tokens the command left in the file', () async {
+      final made = ServiceCli(
+        '/b/summareader-sync',
+        run: (exe, args) async {
+          saveConfig(dir.path, {
+            'operator_token': 'made-op',
+            'metrics_token': 'made-met',
+          });
+          return ProcessResult(0, 0, '', '');
+        },
+      );
+      const scripted = 'ExecStart=/x serve --http=127.0.0.1:8099 --dir=/d\n';
+      final tokens = await migrateOldUnit(
+        scripted,
+        configDir: dir.path,
+        exe: '/x',
+        cli: made,
+      );
+      expect(tokens.operator, 'made-op');
+      expect(tokens.metrics, 'made-met');
+    });
+
     test('the tokens it carried beat the file, as they did', () async {
       saveConfig(dir.path, {'operator_token': 'never-used'});
       await migrateOldUnit(old, configDir: dir.path, exe: '/x', cli: cli);
