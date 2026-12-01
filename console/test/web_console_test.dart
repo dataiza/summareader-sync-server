@@ -29,8 +29,18 @@ Map<String, dynamic> _wipe({
 /// `good`.
 class _Server {
   List<Map<String, dynamic>> devices = [
-    {'id': 'd1', 'label': 'Phone', 'entries': 3},
-    {'id': 'd2', 'label': 'Laptop', 'entries': 1},
+    {
+      'id': 'd1',
+      'label': 'Phone',
+      'entries': 3,
+      'last_seen': '2026-11-30T09:00:00Z',
+    },
+    {
+      'id': 'd2',
+      'label': 'Laptop',
+      'entries': 1,
+      'last_seen': '2026-11-30T09:30:00Z',
+    },
   ];
 
   /// What `/operator/devices` does instead of answering: a status, or null
@@ -79,6 +89,7 @@ class _Server {
         final other => (other, <String, dynamic>{}),
       },
       ('POST', '/operator/pairing') => pairAnswer!,
+      ('POST', '/operator/remove') => (200, <String, dynamic>{}),
       ('POST', '/operator/wipe') => (202, _wipe(running: true)),
       ('GET', '/operator/wipe') => (
         200,
@@ -139,6 +150,31 @@ Future<void> _login(WidgetTester tester, String password) async {
 }
 
 void main() {
+  testWidgets('cancelling unused codes removes only the unseen ones', (
+    tester,
+  ) async {
+    final server = _Server()
+      ..devices = [
+        {'id': 'seen', 'label': 'Phone', 'last_seen': '2026-11-30T09:00:00Z'},
+        {'id': 'u1', 'label': 'A new device'},
+        {'id': 'u2', 'label': 'A new device'},
+        {'id': 'stopped', 'label': 'A new device', 'revoked': true},
+      ];
+    await _open(tester, server: server);
+    await _login(tester, 'good');
+    expect(find.text('2 codes shown but not used yet'), findsOneWidget);
+
+    await tester.tap(find.text('Cancel unused codes'));
+    await tester.pump();
+    await tester.pump();
+
+    final removed = [
+      for (final (path, body) in server.posts)
+        if (path == '/operator/remove') (body as Map)['device'],
+    ];
+    expect(removed, ['u1', 'u2']);
+  });
+
   testWidgets('the wrong password is refused and forgotten', (tester) async {
     final h = await _open(tester);
     await _login(tester, 'bad');

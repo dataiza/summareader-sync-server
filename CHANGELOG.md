@@ -8,6 +8,7 @@ release workflow refuses to publish without a section here that names it.
 - The console window has *Copy web page address* and *Open web page* under *How it is reached*, beside the web page's password. A server bound to every interface gives the first LAN address, so the copied address works from another machine.
 - The console window has *Delete synced data* and the server's settings, as the web page does; the address stays with the window's own address control. The window's dashboard button is now *Open PocketBase dashboard*.
 - The console window pairs through the server like the web page does. A library whose devices were all removed is offered *Add a device* in both, and the window no longer makes a second library there.
+- A device is listed and counted as paired only once the server has heard from it; closing the code dialog pairs nothing. Codes shown and not used are counted under the list, with *Cancel unused codes* in the window and the web page.
 
 ## 3.4.1
 

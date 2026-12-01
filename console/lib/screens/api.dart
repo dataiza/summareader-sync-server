@@ -29,6 +29,14 @@ class PairedDevice {
   final bool revoked;
   final String lastSeen;
 
+  /// Paired once the server has heard from it: a code that was shown and
+  /// closed has a token and a row, and nothing else, so `last_seen` is still
+  /// empty. A device that was stopped before it ever connected is the same.
+  bool get paired => lastSeen.isNotEmpty;
+
+  /// A code that was shown and never used, and has not been stopped.
+  bool get unused => !paired && !revoked;
+
   /// Which build of the app it last said it was, already as the server
   /// words it (card 1004); empty until it has said.
   final String client;

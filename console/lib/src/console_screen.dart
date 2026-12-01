@@ -497,11 +497,18 @@ class _ConsoleScreenState extends State<ConsoleScreen>
       unawaited(_askForLink(from: link!.address));
     }
 
-    final deviceCount = devices != null
+    // Every row, an unused code included: it is still a row in a library, so
+    // it still proves the library exists. What is shown is `pairedCount`.
+    final deviceRows = devices != null
         ? devices.length
         : metrics != null
         ? gauge(metrics, 'summareader_server_devices').round()
         : _state.devices;
+    // Only a device the server has heard from is paired. Without a live list
+    // the rows are all there is to show.
+    final pairedCount = devices != null
+        ? devices.where((d) => d.paired).length
+        : deviceRows;
 
     setState(() {
       _lan = lan;
@@ -513,11 +520,11 @@ class _ConsoleScreenState extends State<ConsoleScreen>
         system: _server.system,
         libraries: knownLibraries(
           reported: libraries,
-          devices: deviceCount,
+          devices: deviceRows,
           last: _state.libraries,
         ),
         // The list is live and the metric up to a minute old, so the list wins.
-        devices: deviceCount,
+        devices: pairedCount,
         entries: metrics != null
             ? gauge(metrics, 'summareader_server_log_entries').round()
             : counted != null
@@ -1382,6 +1389,18 @@ class _ConsoleScreenState extends State<ConsoleScreen>
     done: _refresh,
   );
 
+  /// Forgets every code that was shown and never used, one by one through the
+  /// route a single Forget uses. A failure is reported on the error line, once.
+  Future<void> _cancelUnused() async {
+    String? failed;
+    for (final device in _state.paired.where((d) => d.unused)) {
+      final error = await _server.remove(device.id);
+      failed ??= error;
+    }
+    await _refresh();
+    if (failed != null) _fail(failed);
+  }
+
   String? get _webPage => !_state.running
       ? null
       : webPageUrl(
@@ -1448,6 +1467,7 @@ class _ConsoleScreenState extends State<ConsoleScreen>
     onRevoke: _revokeDevice,
     onResume: _resumeDevice,
     onRemove: _removeDevice,
+    onCancelUnused: _cancelUnused,
     onName: _rename,
     onDir: _relocate,
     onAutoUpdate: _setAutoUpdate,

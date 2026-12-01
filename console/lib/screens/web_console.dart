@@ -234,6 +234,20 @@ class _WebConsoleState extends State<WebConsole> with WidgetsBindingObserver {
     });
   }
 
+  /// Forgets every code that was shown and never used, one by one through the
+  /// route a single Forget uses; a failure is shown once, on the error line.
+  Future<void> _cancelUnused(ServerApi api) async {
+    String? failed;
+    for (final device in _paired.where((d) => d.unused)) {
+      // Every device is tried; the first failure is the one that is shown.
+      final error = await api.remove(device.id);
+      failed ??= error;
+    }
+    if (!mounted || _api != api) return;
+    await _refresh();
+    if (failed != null && mounted) setState(() => _actionError = failed);
+  }
+
   /// The server makes the library or the token, and the code with it; the
   /// page has no name field, so every device starts as "A new device" and is
   /// renamed from its row.
@@ -315,7 +329,7 @@ class _WebConsoleState extends State<WebConsole> with WidgetsBindingObserver {
           desktop: false,
           running: true,
           fingerprint: _fingerprint,
-          devices: _paired.length,
+          devices: _paired.where((d) => d.paired).length,
           libraries: _libraries,
           entries: _entries,
           bytes: _bytes,
@@ -348,6 +362,7 @@ class _WebConsoleState extends State<WebConsole> with WidgetsBindingObserver {
           remove: () => api.remove(device.id),
           done: _refresh,
         ),
+        onCancelUnused: () => _cancelUnused(api),
         onLogout: _logout,
         // The page has no separate settings view, so the section sits with
         // the other things that are not the device list.

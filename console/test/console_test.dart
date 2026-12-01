@@ -592,6 +592,7 @@ void main() {
     final phone = PairedDevice.fromJson({
       'id': 'p1',
       'label': 'Pixel 8',
+      'last_seen': '2026-12-01T10:00:00Z',
       'client': 'SummaReader 0.137.2 · Android · premium',
     });
     expect(phone.client, 'SummaReader 0.137.2 · Android · premium');
@@ -607,7 +608,11 @@ void main() {
               serverBinary: '/bin/summareader-sync',
               paired: [
                 phone,
-                const PairedDevice(id: 'k7d', label: 'Laptop'),
+                const PairedDevice(
+                  id: 'k7d',
+                  label: 'Laptop',
+                  lastSeen: '2026-12-01T10:00:00Z',
+                ),
               ],
             ),
           ),
@@ -862,6 +867,95 @@ void _deviceControls() {
     ConsoleState stateWith(List<PairedDevice> paired) =>
         ConsoleState(dir: '/tmp', addr: '127.0.0.1:8099', paired: paired);
 
+    // A code shown and closed issues a token, but the device is not paired
+    // until the server has heard from it (owner, 2026-12-01).
+    ConsoleState withUnused() => ConsoleState(
+      dir: '/tmp',
+      addr: '127.0.0.1:8099',
+      devices: 1,
+      paired: const [
+        PairedDevice(id: 'a', label: 'A new device'),
+        PairedDevice(id: 'b', label: 'Phone', lastSeen: '2026-12-01T10:00:00Z'),
+      ],
+    );
+
+    testWidgets('a code nobody has used is not a paired device', (
+      tester,
+    ) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(body: ConsoleView(state: withUnused())),
+        ),
+      );
+
+      expect(find.text('Phone'), findsOneWidget);
+      expect(find.text('A new device'), findsNothing);
+      expect(find.textContaining('1 device ·'), findsOneWidget);
+    });
+
+    testWidgets('unused codes are said and can be cancelled', (tester) async {
+      var cancelled = 0;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: ConsoleView(
+              state: withUnused(),
+              onCancelUnused: () => cancelled++,
+            ),
+          ),
+        ),
+      );
+
+      expect(find.text('1 code shown but not used yet'), findsOneWidget);
+      await tester.ensureVisible(find.text('Cancel unused codes'));
+      await tester.tap(find.text('Cancel unused codes'));
+      expect(cancelled, 1);
+    });
+
+    testWidgets('two unused codes are plural; none draws nothing', (
+      tester,
+    ) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: ConsoleView(
+              state: ConsoleState(
+                dir: '/tmp',
+                addr: '127.0.0.1:8099',
+                paired: const [
+                  PairedDevice(id: 'a'),
+                  PairedDevice(id: 'b'),
+                  PairedDevice(id: 'c', revoked: true),
+                ],
+              ),
+              onCancelUnused: () {},
+            ),
+          ),
+        ),
+      );
+      expect(find.text('2 codes shown but not used yet'), findsOneWidget);
+      expect(find.text('No devices paired yet.'), findsOneWidget);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: ConsoleView(
+              state: ConsoleState(
+                dir: '/tmp',
+                addr: '127.0.0.1:8099',
+                paired: const [
+                  PairedDevice(id: 'b', lastSeen: '2026-12-01T10:00:00Z'),
+                ],
+              ),
+              onCancelUnused: () {},
+            ),
+          ),
+        ),
+      );
+      expect(find.textContaining('shown but not used'), findsNothing);
+      expect(find.text('Cancel unused codes'), findsNothing);
+    });
+
     testWidgets('a stopped device offers Resume, not Stop', (tester) async {
       // Stopping was one-way in the window though never in the data: the
       // column has always been a boolean, and a device stopped by mistake
@@ -871,7 +965,12 @@ void _deviceControls() {
           home: Scaffold(
             body: ConsoleView(
               state: stateWith([
-                const PairedDevice(id: 'd1', label: 'Phone', revoked: true),
+                const PairedDevice(
+                  id: 'd1',
+                  label: 'Phone',
+                  revoked: true,
+                  lastSeen: '2026-12-01T10:00:00Z',
+                ),
               ]),
               onResume: (_) {},
               onRemove: (_) {},
@@ -890,7 +989,13 @@ void _deviceControls() {
         MaterialApp(
           home: Scaffold(
             body: ConsoleView(
-              state: stateWith([const PairedDevice(id: 'd1', label: 'Phone')]),
+              state: stateWith([
+                const PairedDevice(
+                  id: 'd1',
+                  label: 'Phone',
+                  lastSeen: '2026-12-01T10:00:00Z',
+                ),
+              ]),
               onRename: (_) {},
               onRevoke: (_) {},
               onRemove: (_) {},

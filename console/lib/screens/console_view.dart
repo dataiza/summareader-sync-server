@@ -280,6 +280,7 @@ class ConsoleView extends StatefulWidget {
     this.onRevoke,
     this.onResume,
     this.onRemove,
+    this.onCancelUnused,
     this.onName,
     this.onDir,
     this.onAutoUpdate,
@@ -321,6 +322,9 @@ class ConsoleView extends StatefulWidget {
   final ValueChanged<PairedDevice>? onRevoke;
   final ValueChanged<PairedDevice>? onResume;
   final ValueChanged<PairedDevice>? onRemove;
+
+  /// Forgets every code that was shown and never used.
+  final VoidCallback? onCancelUnused;
 
   /// Where the database goes. Editable now: it was a line of text saying "set
   /// with --dir at launch", on a window whose whole job is to be the way you
@@ -882,24 +886,41 @@ class _ConsoleViewState extends State<ConsoleView> {
     );
   }
 
-  /// Every device is listed, revoked ones included: a device that has been
-  /// stopped is something whoever stopped it should still be able to see. So
-  /// is one that has never sent anything — that device is either new or not
-  /// getting through, and leaving it out hides both.
-  Widget _devices() => _section(
-    'Devices',
-    'Who is paired with this server, and when each was last heard from.',
-    _card(
-      state.paired.isEmpty
-          ? [
-              Text(
-                'No devices paired yet.',
-                style: Ar.bodyStyle(13.5, color: Ar.dim(0.6)),
-              ),
-            ]
-          : [for (final device in state.paired) _deviceRow(device)],
-    ),
-  );
+  /// Every paired device is listed, revoked ones included: a device that has
+  /// been stopped is something whoever stopped it should still be able to see.
+  /// A code nobody has used yet is not a device: closing the dialog does not
+  /// pair anything, so those are counted under the list and can be cancelled.
+  Widget _devices() {
+    final paired = [
+      for (final d in state.paired)
+        if (d.paired) d,
+    ];
+    final unused = state.paired.where((d) => d.unused).length;
+    return _section(
+      'Devices',
+      'Who is paired with this server, and when each was last heard from.',
+      _card([
+        if (paired.isEmpty)
+          Text(
+            'No devices paired yet.',
+            style: Ar.bodyStyle(13.5, color: Ar.dim(0.6)),
+          )
+        else
+          for (final device in paired) _deviceRow(device),
+        if (unused > 0) ...[
+          Text(
+            '${plural(unused, 'code')} shown but not used yet',
+            style: Ar.bodyStyle(13.5, color: Ar.dim(0.6)),
+          ),
+          if (widget.onCancelUnused != null)
+            PillButton(
+              label: 'Cancel unused codes',
+              onTap: widget.onCancelUnused,
+            ),
+        ],
+      ]),
+    );
+  }
 
   Widget _deviceRow(PairedDevice device) {
     // A device whose token was minted without a label. Its id is not a name,
