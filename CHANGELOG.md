@@ -3,7 +3,7 @@
 The version a release is tagged with is the one in `version.go`, and the
 release workflow refuses to publish without a section here that names it.
 
-## Unreleased
+## 3.4.1
 
 - The Mac console is built again. Since 3.3.0 the web page's build log went to the same output the packaging script read the app's path from, so both Mac builds (the download and TestFlight) failed with "File name too long" and 3.3.0 and 3.4.0 shipped without them.
 
