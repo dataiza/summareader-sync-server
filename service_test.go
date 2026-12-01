@@ -111,18 +111,30 @@ func TestServicePlist(t *testing.T) {
 	}
 }
 
-func TestServiceSchtasksArgs(t *testing.T) {
-	got := schtasksCreateArgs(`C:\P\s.exe`, `C:\D\x.json`)
-	want := []string{"/Create", "/F", "/SC", "ONLOGON", "/RL", "LIMITED",
-		"/TN", "SummaReader Sync",
-		"/TR", `conhost.exe --headless "C:\P\s.exe" serve --config="C:\D\x.json"`}
-	if !reflect.DeepEqual(got, want) {
-		t.Errorf("got  %#v\nwant %#v", got, want)
+func TestServiceRunKeyCommand(t *testing.T) {
+	got := runKeyCommand(`C:\Program Files\S\s.exe`, `C:\Users\a b\x.json`)
+	want := `conhost.exe --headless "C:\Program Files\S\s.exe" serve --config="C:\Users\a b\x.json"`
+	if got != want {
+		t.Errorf("got  %s\nwant %s", got, want)
 	}
-	// What schtasks reports as the task to run reads back to the same pair.
-	exe, config := serviceTarget(splitCommandLine(got[len(got)-1]))
-	if exe != `C:\P\s.exe` || config != `C:\D\x.json` {
+	// What the Run key holds reads back to the same pair.
+	exe, config := serviceTarget(splitCommandLine(got))
+	if exe != `C:\Program Files\S\s.exe` || config != `C:\Users\a b\x.json` {
 		t.Errorf("read back %q %q", exe, config)
+	}
+}
+
+func TestServiceServerProcessScript(t *testing.T) {
+	got := serverProcessScript(`C:\O'Brien\s.exe`, `C:\D\x.json`)
+	for _, want := range []string{
+		`$exe = 'C:\O''Brien\s.exe'`,
+		`$cfg = '--config="C:\D\x.json"'`,
+		"$_.ExecutablePath -eq $exe",
+		"$_.CommandLine.Contains($cfg)",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("script lacks %q:\n%s", want, got)
+		}
 	}
 }
 
@@ -148,7 +160,7 @@ func TestServiceNeedsUser(t *testing.T) {
 
 func TestServiceStatusNothingInstalled(t *testing.T) {
 	if runtime.GOOS == "windows" {
-		t.Skip("asks the real Task Scheduler")
+		t.Skip("reads the real registry")
 	}
 	home := t.TempDir()
 	t.Setenv("HOME", home)
@@ -159,5 +171,54 @@ func TestServiceStatusNothingInstalled(t *testing.T) {
 	}
 	if !strings.Contains(out, `"installed":false`) || !strings.Contains(out, `"running":false`) {
 		t.Errorf("status = %s", out)
+	}
+}
+
+// Review: a data directory that does not exist yet fails every start of a
+// unit whose ReadWritePaths= names it, while install says it worked.
+func TestServicePrepareMakesDirectories(t *testing.T) {
+	root := t.TempDir()
+	config := filepath.Join(root, "conf", "x.json")
+	data := filepath.Join(root, "lib")
+	if err := saveConfig(config, map[string]any{"dir": data, "http": "0.0.0.0:1"}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := prepareUserInstall(config, "", func(string) string { return "" })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != data {
+		t.Errorf("data dir = %s", got)
+	}
+	if info, err := os.Stat(data); err != nil || !info.IsDir() {
+		t.Errorf("data dir not made: %v", err)
+	}
+	cfg, _ := loadConfig(config)
+	if cfg.HTTP != "0.0.0.0:1" {
+		t.Errorf("the file's address was replaced: %q", cfg.HTTP)
+	}
+}
+
+// The service has no SUMMAREADER_DIR, so the library it chose is written down.
+func TestServicePrepareWritesEnvironmentDir(t *testing.T) {
+	root := t.TempDir()
+	data := filepath.Join(root, "lib")
+	config := filepath.Join(data, configName)
+	getenv := func(k string) string {
+		if k == "SUMMAREADER_DIR" {
+			return data
+		}
+		return ""
+	}
+	got, err := prepareUserInstall(config, "", getenv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg, _ := loadConfig(config)
+	if got != data || cfg.Dir != data || cfg.HTTP != defaultUserBind {
+		t.Errorf("data dir %s, file dir %q, http %q", got, cfg.Dir, cfg.HTTP)
+	}
+	if _, err := prepareUserInstall(config, "nope", getenv); err == nil {
+		t.Error("a bad --http was accepted")
 	}
 }

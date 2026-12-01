@@ -166,13 +166,22 @@ func plistValues(text string) (map[string]any, error) {
 	}
 }
 
-// schtasksCreateArgs makes the logon task. conhost --headless, because a
-// console program started by a task otherwise opens a window at every login
-// that closing would stop the server with.
-func schtasksCreateArgs(exe, config string) []string {
-	return []string{"/Create", "/F", "/SC", "ONLOGON", "/RL", "LIMITED",
-		"/TN", serviceTask,
-		"/TR", fmt.Sprintf(`conhost.exe --headless "%s" serve --config="%s"`, exe, config)}
+// runKeyCommand is what the user's Run key starts at logon. conhost
+// --headless, because a console program started there otherwise opens a
+// window at every login that closing would stop the server with.
+func runKeyCommand(exe, config string) string {
+	return fmt.Sprintf(`conhost.exe --headless "%s" serve --config="%s"`, exe, config)
+}
+
+// serverProcessScript is PowerShell printing the id of every process running
+// exe with config: the server the Run key started, and only that one, so
+// another copy of the server on this machine is never reported or stopped.
+// Single-quoted, with a quote doubled, which is PowerShell's only escape there.
+func serverProcessScript(exe, config string) string {
+	q := func(s string) string { return "'" + strings.ReplaceAll(s, "'", "''") + "'" }
+	return "$exe = " + q(exe) + "; $cfg = " + q("--config=\""+config+"\"") + "\n" +
+		"Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -eq $exe -and " +
+		"$_.CommandLine -and $_.CommandLine.Contains($cfg) } | ForEach-Object { $_.ProcessId }"
 }
 
 // splitCommandLine splits on blanks outside double quotes, which is how both

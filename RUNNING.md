@@ -464,8 +464,9 @@ It runs `serve --config=<file>`, the config file beside the default data
 directory unless `--config` names another; `--http` is written into that file,
 which otherwise keeps its own address or gets `127.0.0.1:8099`. On Linux that
 is a systemd user unit, on macOS a launchd agent in `~/Library/LaunchAgents`,
-on Windows a task started at logon, without a console window (`SummaReader
-Sync` in the Task Scheduler). Installing again updates it and restarts it. A
+on Windows a `SummaReader Sync` entry in the user's Run key
+(`HKCU\Software\Microsoft\Windows\CurrentVersion\Run`, listed under Startup
+apps), started without a console window and needing no administrator rights. Installing again updates it and restarts it. A
 binary inside a running AppImage is refused, because its mount is gone when it
 closes: pass `--exe` with a copy of the server outside it. On a NAS or any
 other box nobody logs in to, a Linux user service also needs

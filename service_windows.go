@@ -3,49 +3,146 @@
 package main
 
 import (
-	"encoding/csv"
+	"encoding/base64"
+	"encoding/binary"
+	"errors"
+	"os/exec"
+	"strconv"
 	"strings"
+	"syscall"
+	"unicode/utf16"
+
+	"golang.org/x/sys/windows"
+	"golang.org/x/sys/windows/registry"
 )
 
-func schtasks(args ...string) (string, error) { return runTool("schtasks", args...) }
+// The user's Run key rather than a logon task: making a task that starts at
+// logon wants administrator rights, and a service of one user must not.
+const runKeyPath = `Software\Microsoft\Windows\CurrentVersion\Run`
 
-// /Create /F replaces a task of the same name, and the running one is ended
-// and run again so that installing again is an update.
+// installedRunCommand is the Run key's value, and whether there is one.
+func installedRunCommand() (string, bool) {
+	key, err := registry.OpenKey(registry.CURRENT_USER, runKeyPath, registry.QUERY_VALUE)
+	if err != nil {
+		return "", false
+	}
+	defer key.Close()
+	command, _, err := key.GetStringValue(serviceRunName)
+	return command, err == nil
+}
+
+// Stopped and started again, so that installing again is an update. Stopped
+// first, while the Run key still names the server that is running.
 func installUserService(exe, config, _ string) error {
-	if _, err := schtasks(schtasksCreateArgs(exe, config)...); err != nil {
+	if err := stopUserService(); err != nil {
 		return err
 	}
-	_ = stopUserService()
+	key, _, err := registry.CreateKey(registry.CURRENT_USER, runKeyPath, registry.SET_VALUE)
+	if err != nil {
+		return err
+	}
+	defer key.Close()
+	if err := key.SetStringValue(serviceRunName, runKeyCommand(exe, config)); err != nil {
+		return err
+	}
 	return startUserService()
 }
 
 func uninstallUserService() error {
-	if _, err := schtasks("/Query", "/TN", serviceTask); err != nil {
+	if _, ok := installedRunCommand(); !ok {
 		return nil
 	}
-	_ = stopUserService()
-	_, err := schtasks("/Delete", "/TN", serviceTask, "/F")
-	return err
+	if err := stopUserService(); err != nil {
+		return err
+	}
+	key, err := registry.OpenKey(registry.CURRENT_USER, runKeyPath, registry.SET_VALUE)
+	if err != nil {
+		return err
+	}
+	defer key.Close()
+	return key.DeleteValue(serviceRunName)
 }
 
-func startUserService() error { _, err := schtasks("/Run", "/TN", serviceTask); return err }
-func stopUserService() error  { _, err := schtasks("/End", "/TN", serviceTask); return err }
+// startUserService runs the Run key's own command line, detached, as a logon
+// would. Already running is done.
+func startUserService() error {
+	command, ok := installedRunCommand()
+	if !ok {
+		return errors.New("not installed: run `service install --user` first")
+	}
+	pids, err := serverPIDs()
+	if err != nil || len(pids) > 0 {
+		return err
+	}
+	cmd := exec.Command("conhost.exe")
+	cmd.SysProcAttr = &syscall.SysProcAttr{
+		CmdLine:       command,
+		CreationFlags: windows.DETACHED_PROCESS | windows.CREATE_NEW_PROCESS_GROUP,
+	}
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	return cmd.Process.Release()
+}
 
-// The verbose CSV row, without its header: HostName, TaskName, Next Run Time,
-// Status, Logon Mode, Last Run Time, Last Result, Author, Task To Run, …
-// Positions rather than header names, which Windows translates.
-func userServiceStatus() (serviceStatus, error) {
-	out, err := schtasks("/Query", "/TN", serviceTask, "/V", "/FO", "CSV", "/NH")
+// stopUserService ends the server the Run key started and no other. conhost
+// goes with it, having nothing left to host.
+func stopUserService() error {
+	pids, err := serverPIDs()
 	if err != nil {
+		return err
+	}
+	for _, pid := range pids {
+		p, err := windows.OpenProcess(windows.PROCESS_TERMINATE, false, pid)
+		if err != nil {
+			return err
+		}
+		err = windows.TerminateProcess(p, 0)
+		windows.CloseHandle(p)
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// serverPIDs is every process running the installed exe with its config.
+// Asked of PowerShell, the one thing on every Windows that reads another
+// process's command line; encoded, so no path is ever re-quoted on the way.
+func serverPIDs() ([]uint32, error) {
+	command, ok := installedRunCommand()
+	if !ok {
+		return nil, nil
+	}
+	exe, config := serviceTarget(splitCommandLine(command))
+	script := utf16.Encode([]rune(serverProcessScript(exe, config)))
+	raw := make([]byte, 2*len(script))
+	for i, u := range script {
+		binary.LittleEndian.PutUint16(raw[2*i:], u)
+	}
+	out, err := runTool("powershell.exe", "-NoProfile", "-NonInteractive",
+		"-EncodedCommand", base64.StdEncoding.EncodeToString(raw))
+	if err != nil {
+		return nil, err
+	}
+	var pids []uint32
+	for _, field := range strings.Fields(out) {
+		if n, err := strconv.ParseUint(field, 10, 32); err == nil {
+			pids = append(pids, uint32(n))
+		}
+	}
+	return pids, nil
+}
+
+func userServiceStatus() (serviceStatus, error) {
+	command, ok := installedRunCommand()
+	if !ok {
 		return serviceStatus{}, nil
 	}
-	row, err := csv.NewReader(strings.NewReader(out)).Read()
-	if err != nil || len(row) < 9 {
-		return serviceStatus{Installed: true}, nil
+	exe, config := serviceTarget(splitCommandLine(command))
+	pids, err := serverPIDs()
+	if err != nil {
+		return serviceStatus{}, err
 	}
-	exe, config := serviceTarget(splitCommandLine(row[8]))
-	// ponytail: "Running" is the English status; a translated Windows reports
-	// its own word, and this says not running. Ask the Task Scheduler COM API
-	// if that turns out to matter.
-	return serviceStatus{Installed: true, Running: row[3] == "Running", Config: config, Exe: exe}, nil
+	return serviceStatus{Installed: true, Running: len(pids) > 0, Config: config, Exe: exe}, nil
 }

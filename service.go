@@ -13,7 +13,7 @@ import (
 )
 
 // The server as a service of the system it runs on: a systemd user unit on
-// Linux, a launchd agent on macOS, a logon task on Windows. The window's
+// Linux, a launchd agent on macOS, the user's Run key on Windows. The window's
 // "Start at login" is this command, and so is a NAS's one line in a shell.
 //
 // # Why this runs before PocketBase
@@ -26,9 +26,9 @@ import (
 // The names each system knows the service by. The unit's is the one the
 // window has always written, so an existing install is this command's too.
 const (
-	serviceUnit  = "summareader-sync.service"
-	serviceLabel = "sk.dataiza.summareader-sync"
-	serviceTask  = "SummaReader Sync"
+	serviceUnit    = "summareader-sync.service"
+	serviceLabel   = "sk.dataiza.summareader-sync"
+	serviceRunName = "SummaReader Sync"
 )
 
 // serviceStatus is `service status --json`. Exe and config are what the
@@ -88,26 +88,9 @@ func serviceCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			cfg, err := loadConfig(config)
+			dataDir, err := prepareUserInstall(config, http, os.Getenv)
 			if err != nil {
 				return err
-			}
-			if http == "" && cfg.HTTP == "" {
-				http = defaultUserBind
-			}
-			if http != "" {
-				if _, why := validConfigValue("http", http); why != "" {
-					return errors.New("--http: " + why)
-				}
-				if err := saveConfig(config, map[string]any{"http": http}); err != nil {
-					return err
-				}
-			}
-			// The directory the server will open, as it decides it: the
-			// file's `dir`, or the default. The unit has to let it write there.
-			dataDir := cfg.Dir
-			if dataDir == "" {
-				dataDir = defaultDataDir()
 			}
 			if err := installUserService(exe, config, dataDir); err != nil {
 				return err
@@ -211,8 +194,9 @@ func serviceExe(given string) (string, error) {
 }
 
 // serviceConfig is the config file a service will run: the one given, or the
-// one `serve` would find with no flags and no environment, which is what a
-// service has.
+// one `serve` would find from this shell. That honours SUMMAREADER_CONFIG and
+// SUMMAREADER_DIR, which the service itself will not have; prepareUserInstall
+// writes down what the second one decided.
 func serviceConfig(given string) (string, error) {
 	config := given
 	if config == "" {
@@ -222,6 +206,54 @@ func serviceConfig(given string) (string, error) {
 		return "", errors.New("there is no home directory to keep the config file in; pass --config")
 	}
 	return filepath.Abs(config)
+}
+
+// prepareUserInstall gets the config file and the directories ready for a
+// service, and returns the data directory the server will open.
+//
+// The service runs with no environment of ours, so a SUMMAREADER_DIR that
+// chose the library here is written into the file as `dir`, or the service
+// would open the default library instead. The address is written when given,
+// or when the file has none (Ruling 9).
+//
+// Both directories are made now: systemd's ReadWritePaths= refuses to start a
+// unit naming one that does not exist, and the failure says only NAMESPACE.
+func prepareUserInstall(config, http string, getenv env) (string, error) {
+	cfg, err := loadConfig(config)
+	if err != nil {
+		return "", err
+	}
+	updates := map[string]any{}
+	if http == "" && cfg.HTTP == "" {
+		http = defaultUserBind
+	}
+	if http != "" {
+		if _, why := validConfigValue("http", http); why != "" {
+			return "", errors.New("--http: " + why)
+		}
+		updates["http"] = http
+	}
+	if dir := getenv("SUMMAREADER_DIR"); dir != "" && cfg.Dir == "" {
+		if cfg.Dir, err = filepath.Abs(dir); err != nil {
+			return "", err
+		}
+		updates["dir"] = cfg.Dir
+	}
+	if len(updates) > 0 {
+		if err := saveConfig(config, updates); err != nil {
+			return "", err
+		}
+	}
+	dataDir := cfg.Dir
+	if dataDir == "" {
+		dataDir = defaultDataDir()
+	}
+	for _, dir := range []string{dataDir, filepath.Dir(config)} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			return "", err
+		}
+	}
+	return dataDir, nil
 }
 
 // runTool runs a service manager's command and, when it fails, says what the

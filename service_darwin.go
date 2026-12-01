@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
 func userPlistPath() (string, error) {
@@ -35,7 +36,15 @@ func installUserService(exe, config, _ string) error {
 		return err
 	}
 	_ = stopUserService()
-	return startUserService()
+	// bootout returns before launchd has let go of the label, and a
+	// bootstrap straight after it fails with "Bootstrap failed: 5".
+	for try := 0; ; try++ {
+		err := startUserService()
+		if err == nil || try == 9 {
+			return err
+		}
+		time.Sleep(300 * time.Millisecond)
+	}
 }
 
 func uninstallUserService() error {
