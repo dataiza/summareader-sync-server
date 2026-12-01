@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:summareader_sync_console/screens/addresses.dart';
 import 'package:summareader_sync_console/screens/api.dart';
 import 'package:summareader_sync_console/screens/console_view.dart';
 import 'package:summareader_sync_console/screens/format.dart';
@@ -43,12 +44,29 @@ void main() {
       expect(argv.take(3), ['powershell', '-NoProfile', '-Command']);
       expect(
         argv[3],
-        r"Start-Process -FilePath 'C:\Program Files\O''Neil\summareader-sync.exe' "
+        r"$p = Start-Process -FilePath 'C:\Program Files\O''Neil\summareader-sync.exe' "
         r'''-ArgumentList 'service install --system "--copy-from=C:\My Data\\" "a\"b"' '''
-        '-Verb RunAs -Wait',
+        r'-Verb RunAs -Wait -PassThru; exit $p.ExitCode',
+      );
+    });
+
+    test('Windows escapes the typographic single quotes too', () {
+      // PowerShell ends a single-quoted string at any of them.
+      final argv = elevatedArgv('windows', 'C:\\Users\\O\u2019Brien\\s.exe', [
+        'a\u2018b\u201Ac\u201Bd',
+      ]);
+      expect(
+        argv[3],
+        contains("-FilePath 'C:\\Users\\O\u2019\u2019Brien\\s.exe'"),
+      );
+      expect(
+        argv[3],
+        contains("-ArgumentList 'a\u2018\u2018b\u201A\u201Ac\u201B\u201Bd'"),
       );
     });
   });
+
+  final gone = jsonEncode({'installed': false, 'running': false});
 
   group('installing', () {
     late Directory home;
@@ -189,12 +207,70 @@ void main() {
         environment: {'XDG_CACHE_HOME': '${home.path}/cache'},
         run: (exe, args) async {
           ran.add([exe, ...args]);
-          return ProcessResult(0, 0, '', '');
+          return ProcessResult(0, 0, args.contains('status') ? gone : '', '');
         },
       );
-      expect(ran.single.first, 'pkexec');
-      expect(ran.single.skip(2), ['service', 'uninstall', '--system']);
+      expect(ran.first.first, 'pkexec');
+      expect(ran.first.skip(2), ['service', 'uninstall', '--system']);
+      // Confirmed, not elevated: status needs no administrator.
+      expect(ran.last, [exe, 'service', 'status', '--system', '--json']);
       expect(readSystemLink(configDir), isNull);
+    });
+
+    test('an uninstall the service outlived keeps the link', () async {
+      const link = SystemLink(
+        address: 'https://h:1',
+        password: 'p',
+        fingerprint: '',
+      );
+      saveSystemLink(configDir, link);
+      await expectLater(
+        uninstallSystemService(
+          exe: exe,
+          configDir: configDir,
+          os: 'windows',
+          run: (exe, args) async => ProcessResult(
+            0,
+            0,
+            args.contains('status') ? jsonEncode({'installed': true}) : '',
+            '',
+          ),
+        ),
+        throwsA(
+          isA<Exception>().having(
+            (e) => '$e',
+            'message',
+            contains('still installed'),
+          ),
+        ),
+      );
+      expect(readSystemLink(configDir)?.password, 'p');
+    });
+  });
+
+  group('the pairing code for a system service', () {
+    final lan = [LanAddr('192.168.1.5'), LanAddr('10.0.0.2')];
+
+    test('bound to every address, it offers this machine\'s', () {
+      final code = systemCodeHosts('0.0.0.0:8099', lan);
+      expect(code.addr, '0.0.0.0:8099');
+      expect(pairingHosts(code.addr, code.lan).map((h) => h.ip), [
+        '192.168.1.5',
+        '10.0.0.2',
+      ]);
+      expect(
+        reachableUrl(code.addr, code.lan, secure: true),
+        'https://192.168.1.5:8099',
+      );
+    });
+
+    test('bound to loopback, it keeps loopback', () {
+      final code = systemCodeHosts('127.0.0.1:9000', lan);
+      expect(pairingHosts(code.addr, code.lan).map((h) => h.ip), ['127.0.0.1']);
+      expect(
+        reachableUrl(code.addr, code.lan, secure: true),
+        'https://127.0.0.1:9000',
+      );
     });
   });
 
@@ -323,7 +399,13 @@ void main() {
       await tester.tap(find.text('open'));
       await tester.pumpAndSettle();
 
-      await tester.enterText(find.byType(TextField).last, 'open-sesame');
+      // Masked, like the window's own password row, until Show.
+      final field = find.byType(TextField).last;
+      expect(tester.widget<TextField>(field).obscureText, isTrue);
+      await tester.tap(find.text('Show'));
+      await tester.pump();
+      expect(tester.widget<TextField>(field).obscureText, isFalse);
+      await tester.enterText(field, 'open-sesame');
       await tester.tap(find.text('Connect'));
       await tester.pumpAndSettle();
       expect(asked, ['https://127.0.0.1:8099']);

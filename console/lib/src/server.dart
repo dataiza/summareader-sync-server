@@ -218,7 +218,16 @@ class SyncServer {
   ///
   /// A system service's is asked at its link, with its password for every
   /// request: the window holds no metrics token of a server it did not set up.
-  Future<T> _asking<T>(String token, Future<T> Function(ServerApi api) ask) {
+  ///
+  /// [none] is the answer while a system service's link is not known: the
+  /// window's own address is not where that server is, and asking it would
+  /// carry the window's tokens to whatever is there.
+  Future<T> _asking<T>(
+    String token,
+    Future<T> Function(ServerApi api) ask,
+    T none,
+  ) {
+    if (system && this.link == null) return Future.value(none);
     final pin = fingerprint;
     final link = system ? this.link : null;
     final client = IOClient(pinnedClient(pin));
@@ -241,7 +250,8 @@ class SyncServer {
   /// metrics token, and asking an authenticated route would read "nothing is
   /// there" for a server that plainly is.
   Future<bool> healthy() async =>
-      await _asking(tokens.metrics, (api) => api.text('/instance')) != null;
+      await _asking(tokens.metrics, (api) => api.text('/instance'), null) !=
+      null;
 
   Future<void> start() async {
     if (system) {
@@ -331,6 +341,7 @@ class SyncServer {
   Future<Map<String, dynamic>?> overview() => _asking(
     tokens.metrics,
     (api) => api.getJson(system ? '/operator/devices' : '/overview'),
+    null,
   );
 
   /// The Prometheus text, for the two numbers /overview does not carry in the
@@ -339,7 +350,7 @@ class SyncServer {
   /// the counts then come from [overview].
   Future<String?> metrics() async => system
       ? null
-      : await _asking(tokens.metrics, (api) => api.text('/metrics'));
+      : await _asking(tokens.metrics, (api) => api.text('/metrics'), null);
 
   /// A pairing code the server draws itself, as the web page asks for one:
   /// it makes the library when there is none. A system service's library is
@@ -347,6 +358,7 @@ class SyncServer {
   Future<(int, Map<String, dynamic>?)> pairing() => _asking(
     tokens.operator,
     (api) => api.send('POST', '/operator/pairing', {'label': 'A new device'}),
+    (0, null),
   );
 
   /// Renames a device. True when the server took it.
@@ -354,24 +366,36 @@ class SyncServer {
   /// Not silent like the polling reads: somebody pressed a button and is
   /// waiting to see whether it worked, and "the name is already used" is the
   /// answer they most need.
-  Future<String?> rename(String deviceId, String label) =>
-      _asking(tokens.operator, (api) => api.rename(deviceId, label));
+  Future<String?> rename(String deviceId, String label) => _asking(
+    tokens.operator,
+    (api) => api.rename(deviceId, label),
+    'could not reach the server',
+  );
 
   /// Stops a device syncing. Null on success, otherwise what went wrong.
   ///
   /// Reversible — see [resume]. The device keeps its own token, so nothing has
   /// to be carried back to it.
-  Future<String?> revoke(String deviceId) =>
-      _asking(tokens.operator, (api) => api.revoke(deviceId));
+  Future<String?> revoke(String deviceId) => _asking(
+    tokens.operator,
+    (api) => api.revoke(deviceId),
+    'could not reach the server',
+  );
 
   /// Lets a stopped device sync again.
-  Future<String?> resume(String deviceId) =>
-      _asking(tokens.operator, (api) => api.resume(deviceId));
+  Future<String?> resume(String deviceId) => _asking(
+    tokens.operator,
+    (api) => api.resume(deviceId),
+    'could not reach the server',
+  );
 
   /// Forgets a device entirely. Its token goes with it, so it cannot be
   /// resumed — it would have to pair again.
-  Future<String?> remove(String deviceId) =>
-      _asking(tokens.operator, (api) => api.remove(deviceId));
+  Future<String?> remove(String deviceId) => _asking(
+    tokens.operator,
+    (api) => api.remove(deviceId),
+    'could not reach the server',
+  );
 
   /// Enrols another device and hands back its token.
   ///
@@ -381,7 +405,7 @@ class SyncServer {
   /// let back in, and not enough for one that has never seen it. The dialog
   /// says which.
   Future<FirstDevice?> enrol(String label) =>
-      _asking(tokens.operator, (api) => api.enrol(label));
+      _asking(tokens.operator, (api) => api.enrol(label), null);
 }
 
 /// Gives the web page a new password, and restarts the server so it answers to

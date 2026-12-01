@@ -137,6 +137,11 @@ class _ConsoleScreenState extends State<ConsoleScreen>
   ServerApi? _systemApi;
   IOClient? _systemClient;
 
+  /// Polls in a row on which the system service ran and its link did not
+  /// answer, and whether the window has already offered to connect again.
+  int _systemSilent = 0;
+  bool _relinkOffered = false;
+
   @override
   void initState() {
     super.initState();
@@ -403,6 +408,19 @@ class _ConsoleScreenState extends State<ConsoleScreen>
     // not this window's directory: its counts are what its overview says.
     final counted = _server.system ? overview : null;
 
+    // Running, and not answering at its link twice in a row: the address or
+    // the password was changed in its own settings. Offered once a launch;
+    // the second poll rather than the first, which may be a service starting.
+    final link = _server.link;
+    _systemSilent =
+        _server.system && running && link != null && overview == null
+        ? _systemSilent + 1
+        : 0;
+    if (_systemSilent >= 2 && !_relinkOffered) {
+      _relinkOffered = true;
+      unawaited(_askForLink(from: link!.address));
+    }
+
     setState(() {
       _lan = lan;
       _state = ConsoleState(
@@ -483,10 +501,12 @@ class _ConsoleScreenState extends State<ConsoleScreen>
     if (_server.link == null) await _askForLink();
   }
 
-  Future<void> _askForLink() async {
+  Future<void> _askForLink({String? from}) async {
     await WidgetsBinding.instance.endOfFrame;
     if (!mounted) return;
-    final link = await askForSystemLink(context);
+    final link = from == null
+        ? await askForSystemLink(context)
+        : await askForSystemLink(context, from: from);
     if (link == null || !mounted) return;
     try {
       saveSystemLink(widget.configDir, link);
@@ -1190,12 +1210,24 @@ class _ConsoleScreenState extends State<ConsoleScreen>
       _fail(body?['error'] ?? 'The server said $status.');
       return;
     }
-    await showServerCode(
+    // Drawn as the window draws its own server's code, from where the
+    // service binds rather than from the loopback address the window asked
+    // it on, which no phone can reach. Its own settings say where it binds.
+    final link = _server.link!;
+    final settings = await _systemApi?.config();
+    if (!mounted) return;
+    final bind =
+        settings?.settings.where((row) => row.key == 'http').firstOrNull?.value
+            as String? ??
+        '0.0.0.0:${Uri.parse(link.address).port}';
+    final code = systemCodeHosts(bind, _lan);
+    final device = FirstDevice(accountId: '', deviceId: '', token: token);
+    await (body['first'] == true ? showFirstDeviceToken : showDeviceCode)(
       context,
-      server: body['server'] as String? ?? '',
-      token: token,
-      fingerprint: body['fingerprint'] as String?,
-      first: body['first'] == true,
+      device,
+      code.addr,
+      code.lan,
+      fingerprint: link.fingerprint.isEmpty ? null : link.fingerprint,
     );
     await _refresh();
   }

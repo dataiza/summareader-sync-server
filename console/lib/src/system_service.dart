@@ -6,13 +6,13 @@ import 'package:flutter/material.dart';
 import 'package:http/io_client.dart';
 import 'package:summareader_ui/summareader_ui.dart';
 
-import '../screens/addresses.dart' show splitBind;
+import '../screens/addresses.dart' show LanAddr, isLoopbackHost, splitBind;
 import '../screens/api.dart';
 import '../screens/format.dart';
 import '../screens/pairing_dialogs.dart';
 import 'server.dart' show pinnedClient;
 import 'service.dart' show narrowSync;
-import 'service_cli.dart' show ProcessRunner;
+import 'service_cli.dart' show ProcessRunner, ServiceCli;
 
 /// What the window keeps of a system service: where its web page is, its
 /// password, and the certificate it serves. In a private file beside the
@@ -116,13 +116,15 @@ List<String> elevatedArgv(
         ].join(' '))}" '
         'with administrator privileges',
   ],
+  // -PassThru and the exit, because Start-Process itself ends well whatever
+  // the elevated command did.
   'windows' => [
     'powershell',
     '-NoProfile',
     '-Command',
-    "Start-Process -FilePath '${_powerShell(exe)}' "
+    "\$p = Start-Process -FilePath '${_powerShell(exe)}' "
         "-ArgumentList '${_powerShell(args.map(_windowsArg).join(' '))}' "
-        '-Verb RunAs -Wait',
+        '-Verb RunAs -Wait -PassThru; exit \$p.ExitCode',
   ],
   _ => throw UnsupportedError('No system service on $os.'),
 };
@@ -132,7 +134,12 @@ String _shellQuote(String word) => "'${word.replaceAll("'", r"'\''")}'";
 String _appleScript(String text) =>
     text.replaceAll(r'\', r'\\').replaceAll('"', r'\"');
 
-String _powerShell(String text) => text.replaceAll("'", "''");
+/// PowerShell ends a single-quoted string at any of the four typographic
+/// single quotes too, and each is escaped the same way, by doubling it.
+String _powerShell(String text) => text.replaceAllMapped(
+  RegExp('[\'\u2018-\u201B]'),
+  (quote) => '${quote[0]}${quote[0]}',
+);
 
 /// One argument as a Windows program's command line parser reads it back:
 /// quoted when it has a space or a quote, with backslashes doubled only where
@@ -225,6 +232,14 @@ Future<void> uninstallSystemService({
     environment: environment,
     run: run,
   );
+  // Asked rather than taken from the exit: a link forgotten while the
+  // service still runs is a window that starts into its port.
+  if ((await ServiceCli(exe, run: run).status(system: true)).installed) {
+    throw Exception(
+      'The system service is still installed; nothing was changed. '
+      'See summareader-sync service status --system.',
+    );
+  }
   forgetSystemLink(configDir);
 }
 
@@ -324,6 +339,18 @@ Future<bool> systemAnswers(SystemLink? link, String bind) async {
   } finally {
     client.close();
   }
+}
+
+/// What a pairing code for the system service is drawn from: the address it
+/// binds, from its own settings, and the addresses to offer. The window's own
+/// dialog offers this machine's addresses for a service bound to all of them;
+/// a service bound to loopback alone is reachable on loopback alone.
+({String addr, List<LanAddr> lan}) systemCodeHosts(
+  String bind,
+  List<LanAddr> lan,
+) {
+  final (host, _) = splitBind(bind);
+  return (addr: bind, lan: isLoopbackHost(host) ? [LanAddr(host)] : lan);
 }
 
 /// The install dialog: where the service listens, and whether this library
@@ -461,12 +488,17 @@ Future<void> showSystemPassword(BuildContext context, SystemLink link) =>
 /// to it: an install from a terminal, or a window on a new account. The
 /// address and the password are what the install printed; the certificate is
 /// learned from the server, by [learn], and shown before it is kept.
+///
+/// Asked again, from [from], when the service runs and its link does not
+/// answer: its address was changed, most likely, in its own settings.
 Future<SystemLink?> askForSystemLink(
   BuildContext context, {
   Future<String?> Function(String address) learn = presentedFingerprint,
+  String from = 'https://127.0.0.1:8099',
 }) async {
-  final address = TextEditingController(text: 'https://127.0.0.1:8099');
+  final address = TextEditingController(text: from);
   final password = TextEditingController();
+  var shown = false;
   String? fingerprint;
   String? said;
   SystemLink? answer;
@@ -481,8 +513,8 @@ Future<SystemLink?> askForSystemLink(
         children: [
           Text(
             'A system service runs the server on this machine, and this window '
-            'does not know how to reach it. The address and the web page '
-            'password are what its install printed.',
+            'cannot reach it. The address and the web page password are what '
+            'its install printed, or what they were changed to since.',
             style: Ar.bodyStyle(13.5, color: Ar.dim(0.75), height: 1.6),
           ),
           const SizedBox(height: 14),
@@ -497,7 +529,24 @@ Future<SystemLink?> askForSystemLink(
           const SizedBox(height: 10),
           Text('Web page password', style: Ar.bodyStyle(14)),
           const SizedBox(height: 6),
-          ArField(controller: password, background: Ar.neutral100),
+          // Masked like the window's own password row, with the same Show.
+          Row(
+            children: [
+              Expanded(
+                child: TextField(
+                  controller: password,
+                  obscureText: !shown,
+                  autofillHints: const [AutofillHints.password],
+                ),
+              ),
+              const SizedBox(width: 8),
+              PillButton(
+                label: shown ? 'Hide' : 'Show',
+                height: 34,
+                onTap: () => setState(() => shown = !shown),
+              ),
+            ],
+          ),
           if (fingerprint case final seen?) ...[
             const SizedBox(height: 12),
             SelectableText(

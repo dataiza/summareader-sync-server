@@ -154,6 +154,24 @@ void main() {
       await server.stop();
       await expectLater(server.start(), throwsException);
     });
+
+    test('a system service with no link yet is asked nothing', () async {
+      // The window's own address is not where that server is: asking it
+      // would carry the window's tokens to whatever answers there.
+      final server = SyncServer(
+        exe: null,
+        dir: dir.path,
+        tokens: const Tokens(metrics: 'm', operator: 'o'),
+        addr: '127.0.0.1:${https.port}',
+        managedBy: () => false,
+      )..system = true;
+      File('${dir.path}/$certFile').writeAsStringSync(_fixtureCert);
+      expect(await server.overview(), isNull);
+      expect(await server.healthy(), isFalse);
+      expect(await server.rename('d', 'x'), 'could not reach the server');
+      expect((await server.pairing()).$1, 0);
+      expect(requests, 0);
+    });
   });
 
   test('the code carries the fingerprint, and the address is https', () {
