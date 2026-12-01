@@ -85,8 +85,9 @@ void main() {
     expect(unit, contains('ReadWritePaths=/data /conf'));
   });
 
-  test('start runs the config file, with no token in the environment', () async {
-    if (Platform.isWindows) return;
+  /// Starts a stand-in server that writes down its argv, and whether it was
+  /// handed a token in its environment, and returns what it wrote.
+  Future<String> startSeen({bool httpFlag = false}) async {
     final out = File('${dir.path}/seen');
     final exe = File('${dir.path}/fake-server')
       ..writeAsStringSync(
@@ -101,6 +102,7 @@ void main() {
       exe: exe.path,
       dir: dir.path,
       configDir: dir.path,
+      httpFlag: httpFlag,
       tokens: const Tokens(metrics: 'm', operator: 'o'),
       addr: '127.0.0.1:8123',
       managedBy: () => false,
@@ -110,39 +112,90 @@ void main() {
       await Future<void>.delayed(const Duration(milliseconds: 20));
     }
     await Future<void>.delayed(const Duration(milliseconds: 50));
+    return out.readAsStringSync().trim();
+  }
 
+  test(
+    'start runs the config file, with no token in the environment',
+    () async {
+      if (Platform.isWindows) return;
+      expect(
+        await startSeen(),
+        'serve --config=${configPath(dir.path)} --supervisor-pid=$pid',
+      );
+      expect(readConfig(dir.path)['operator_token'], 'o');
+      expect(readConfig(dir.path)['metrics_token'], 'm');
+    },
+  );
+
+  test('a window started with --http hands its server the same flag', () async {
+    if (Platform.isWindows) return;
+    saveConfig(dir.path, {'http': '0.0.0.0:9999'});
     expect(
-      out.readAsStringSync().trim(),
-      'serve --config=${configPath(dir.path)} --supervisor-pid=$pid',
+      await startSeen(httpFlag: true),
+      'serve --config=${configPath(dir.path)} --supervisor-pid=$pid '
+      '--http=127.0.0.1:8123',
     );
-    expect(readConfig(dir.path)['operator_token'], 'o');
-    expect(readConfig(dir.path)['metrics_token'], 'm');
+    // A flag, not a setting: the file keeps its own.
+    expect(readConfig(dir.path)['http'], '0.0.0.0:9999');
   });
 
   group('changing the web page password', () {
+    SyncServer serverWith(String operator) => SyncServer(
+      exe: null,
+      dir: dir.path,
+      tokens: Tokens(metrics: 'm', operator: operator),
+      addr: '127.0.0.1:8099',
+      managedBy: () => false,
+    );
+
     test('writes a new one and restarts a server this window owns', () async {
       saveConfig(dir.path, {'http': 'a:1', 'operator_token': 'old'});
+      final server = serverWith('old');
       var restarts = 0;
 
-      final next = await changePassword(
-        dir.path,
-        const Tokens(metrics: 'm', operator: 'old'),
+      await changePassword(
+        server,
         running: true,
         restart: () async => restarts++,
       );
 
-      expect(next.operator, isNot('old'));
-      expect(next.metrics, 'm');
-      expect(readConfig(dir.path)['operator_token'], next.operator);
+      expect(server.tokens.operator, isNot('old'));
+      expect(server.tokens.metrics, 'm');
+      expect(readConfig(dir.path)['operator_token'], server.tokens.operator);
       expect(readConfig(dir.path)['http'], 'a:1');
       expect(restarts, 1);
+    });
+
+    // The window's restart rewrites the unit from the server's tokens first,
+    // and a container's unit carries them: written before the server held the
+    // new one, it went on with the old password.
+    test('a container unit rewritten on the way carries the new one', () async {
+      final server = serverWith('old');
+      var unit = '';
+
+      await changePassword(
+        server,
+        running: true,
+        restart: () async => unit = renderUnit(
+          ServiceConfig(
+            exe: '/bin/s',
+            addr: server.addr,
+            dir: dir.path,
+            tokens: server.tokens,
+            compose: '/x/docker-compose.yml',
+          ),
+        ),
+      );
+
+      expect(unitEnv(unit, operatorEnv), server.tokens.operator);
+      expect(unitEnv(unit, operatorEnv), isNot('old'));
     });
 
     test('leaves a stopped server stopped', () async {
       var restarts = 0;
       await changePassword(
-        dir.path,
-        const Tokens(metrics: 'm', operator: 'old'),
+        serverWith('old'),
         running: false,
         restart: () async => restarts++,
       );
@@ -152,8 +205,7 @@ void main() {
     test('leaves a system service alone', () async {
       var restarts = 0;
       await changePassword(
-        dir.path,
-        const Tokens(metrics: 'm', operator: 'old'),
+        serverWith('old'),
         running: true,
         systemService: true,
         restart: () async => restarts++,

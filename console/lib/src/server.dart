@@ -120,6 +120,7 @@ class SyncServer {
     required this.tokens,
     required this.addr,
     String? configDir,
+    this.httpFlag = false,
     bool Function()? managedBy,
   }) : configDir = configDir ?? dir,
        _managedBy = managedBy ?? serviceInstalled;
@@ -130,6 +131,11 @@ class SyncServer {
 
   /// Where the config file the server is started from is. See `Dirs`.
   final String configDir;
+
+  /// Whether the window was started with `--http`. A flag somebody typed stays
+  /// a flag: the child is handed [addr] the same way, rather than having it
+  /// written over the file's own `http`. A unit never gets it.
+  final bool httpFlag;
 
   /// What this window asks the server with. Taken from the config file at
   /// every start, and replaced when the web page password is changed.
@@ -208,7 +214,10 @@ class SyncServer {
 
     // The console's own pid goes with it, so the child can end itself if this
     // window is killed outright rather than closed. See [supervisedArgv].
-    final argv = supervisedArgv(binary, configPath(configDir), pid);
+    final argv = [
+      ...supervisedArgv(binary, configPath(configDir), pid),
+      if (httpFlag) '--http=$addr',
+    ];
     // No tokens in the environment: they are in the file, and a process's
     // environment can be read by anybody who can list processes.
     final child = await Process.start(
@@ -299,17 +308,19 @@ class SyncServer {
 /// [systemService] is a server a system service runs: not this window's to
 /// stop, so it takes the new password at its own next start. Nothing passes
 /// it yet: the window cannot install a system service so far.
-Future<Tokens> changePassword(
-  String configDir,
-  Tokens tokens, {
+///
+/// [server] holds the new password before [restart] runs, so a unit rewritten
+/// on the way — a container's carries the tokens — is written with it.
+Future<void> changePassword(
+  SyncServer server, {
   required bool running,
   bool systemService = false,
   required Future<void> Function() restart,
 }) async {
-  final next = Tokens(metrics: tokens.metrics, operator: newToken());
-  saveConfig(configDir, {'operator_token': next.operator});
+  final next = Tokens(metrics: server.tokens.metrics, operator: newToken());
+  saveConfig(server.configDir, {'operator_token': next.operator});
+  server.tokens = next;
   if (running && !systemService) await restart();
-  return next;
 }
 
 /// Why the console will not start the server on its own, or null when it may.

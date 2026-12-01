@@ -28,6 +28,7 @@ class ConsoleScreen extends StatefulWidget {
     required this.dir,
     required this.configDir,
     required this.addr,
+    this.httpFlag = false,
     this.chosen = true,
     this.client,
     this.environment,
@@ -66,6 +67,10 @@ class ConsoleScreen extends StatefulWidget {
   final bool chosen;
 
   final String addr;
+
+  /// Whether [addr] came from `--http` on this window's command line, which
+  /// the server it starts is then handed too. See [SyncServer.httpFlag].
+  final bool httpFlag;
 
   @override
   State<ConsoleScreen> createState() => _ConsoleScreenState();
@@ -134,6 +139,7 @@ class _ConsoleScreenState extends State<ConsoleScreen>
       exe: exe,
       dir: _dir,
       configDir: widget.configDir,
+      httpFlag: widget.httpFlag,
       tokens: resolveTokens(readConfig(widget.configDir), installedUnit()),
       addr: installed.isEmpty ? widget.addr : installed,
     );
@@ -808,6 +814,7 @@ class _ConsoleScreenState extends State<ConsoleScreen>
           exe: _server.exe,
           dir: wanted,
           configDir: widget.configDir,
+          httpFlag: widget.httpFlag,
           tokens: _server.tokens,
           addr: _server.addr,
         );
@@ -881,9 +888,8 @@ class _ConsoleScreenState extends State<ConsoleScreen>
   /// the config file rather than tokens an older console put in the unit.
   Future<void> _changePassword() async {
     try {
-      _server.tokens = await changePassword(
-        widget.configDir,
-        _server.tokens,
+      await changePassword(
+        _server,
         running: await _server.running,
         restart: () async {
           if (_server.managed) await installService(_serviceConfig());
