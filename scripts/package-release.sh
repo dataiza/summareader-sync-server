@@ -44,7 +44,10 @@ build_server() {
   # gets it from here. Built afresh on every invocation, because a page left
   # over from an earlier build must never be what ships.
   if [ -z "${web_built:-}" ]; then
-    scripts/build-web.sh
+    # To stderr: macos_app is called as app="$(macos_app)", so anything on
+    # stdout becomes part of the bundle's path. Flutter's build log did, and
+    # 3.3.0 and 3.4.0 shipped no Mac console for it.
+    scripts/build-web.sh >&2
     web_built=1
   fi
   CGO_ENABLED=0 GOOS="$goos" GOARCH="$goarch" \

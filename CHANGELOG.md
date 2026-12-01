@@ -3,6 +3,10 @@
 The version a release is tagged with is the one in `version.go`, and the
 release workflow refuses to publish without a section here that names it.
 
+## Unreleased
+
+- The Mac console is built again. Since 3.3.0 the web page's build log went to the same output the packaging script read the app's path from, so both Mac builds (the download and TestFlight) failed with "File name too long" and 3.3.0 and 3.4.0 shipped without them.
+
 ## 3.4.0
 
 - Updating the desktop window works again. GitHub now serves release downloads from `release-assets.githubusercontent.com`, which the update refused as "not GitHub over https"; any `githubusercontent.com` host is now accepted, and the download must still match the signed checksum list.
