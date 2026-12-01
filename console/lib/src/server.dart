@@ -230,6 +230,12 @@ class SyncServer {
     unawaited(child.exitCode.then((_) => _childRunning = false));
   }
 
+  /// Stops the server only when this window started it. A service's is left
+  /// running: being left running is the entire point of having installed one.
+  Future<void> stopIfOwned() async {
+    if (!managed) await stop();
+  }
+
   Future<void> stop() async {
     if (managed) {
       await systemctl(['stop', unitName]);

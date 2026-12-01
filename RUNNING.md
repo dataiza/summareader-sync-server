@@ -293,6 +293,16 @@ child leaves the next Start finding the port taken with nothing to say why —
 and never stops a server systemd owns, since being left running is the whole
 point of having installed one.
 
+**Closing the window hides it in the tray.** Where the desktop shows tray
+icons — macOS and Windows always, Linux when the panel collects status icons
+(a `org.kde.StatusNotifierWatcher` on the session bus) — the console puts its
+icon there, and the close button only hides the window: the process stays, and
+so does the server it started. The icon's menu has *Open*, which brings the
+window back, and *Quit*, which stops a server the window started and ends the
+console; launching the console again also brings the hidden window back.
+Without a tray, closing ends the console and its server as before, and *When
+it starts* says so.
+
 The tokens come from the config file, and when it has none from an installed
 unit, before a fresh one is minted. A new token against a full server reads as zero
 devices, which looks exactly like a server nobody has ever paired with.

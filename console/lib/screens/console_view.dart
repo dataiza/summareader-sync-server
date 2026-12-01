@@ -52,7 +52,12 @@ class ConsoleState {
     this.fingerprint,
     this.password,
     this.desktop = true,
+    this.tray = false,
   });
+
+  /// Whether closing the window hides it in the tray, leaving the server
+  /// running, rather than ending the console and the server it started.
+  final bool tray;
 
   /// The web page's password, which is the server's operator token. Drawn
   /// masked until somebody asks to see it, and only in the window.
@@ -165,6 +170,8 @@ class ConsoleState {
 
   ConsoleState withAutostart(bool value) => _copy(autostart: value);
 
+  ConsoleState withTray(bool value) => _copy(tray: value);
+
   /// The two halves of the update flow, which move together: an offer with no
   /// line under it, a line with no offer, or neither.
   ConsoleState withUpdate({
@@ -186,6 +193,7 @@ class ConsoleState {
 
   ConsoleState _copy({
     bool? autostart,
+    bool? tray,
     bool? docker,
     String? error,
     bool keepError = true,
@@ -230,6 +238,7 @@ class ConsoleState {
     fingerprint: fingerprint,
     password: password,
     desktop: desktop,
+    tray: tray ?? this.tray,
   );
 
   String get countsLine =>
@@ -441,6 +450,17 @@ class _ConsoleViewState extends State<ConsoleView> {
       ConfigPage.reached => [_address()],
       ConfigPage.starting => [
         _withThisWindow(),
+        // Without a tray the window is the server's only keeper, which is
+        // worth saying before somebody closes it and wonders where it went.
+        if (!state.tray)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 30),
+            child: Text(
+              'Closing this window stops the server. To keep it running, '
+              'turn on Start at login.',
+              style: Ar.bodyStyle(12.5, color: Ar.dim(0.6), height: 1.5),
+            ),
+          ),
         // Not in an AppImage. The unit's ExecStart would name the server
         // binary inside this image's mount — a path that exists only while
         // this window is open, and a different one every launch — so the

@@ -5,6 +5,7 @@ import 'package:summareader_ui/summareader_ui.dart';
 
 import 'src/config.dart';
 import 'src/console_screen.dart';
+import 'src/tray.dart';
 
 /// The desktop console for the sync server.
 ///
@@ -37,6 +38,7 @@ void main(List<String> args) {
       // Answers the menu question yes without asking (card 1007), for a
       // script or a terminal that installs a new download in one step.
       install: args.contains('--install'),
+      window: WindowControls(),
     ),
   );
 }
@@ -50,7 +52,12 @@ class ConsoleApp extends StatelessWidget {
     required this.chosen,
     this.httpFlag = false,
     this.install = false,
+    this.window,
   });
+
+  /// Made once, in main, and kept here for as long as the app runs: the tray
+  /// icon inside it goes away when nothing holds it.
+  final WindowControls? window;
 
   /// Where the database is.
   final String dir;
@@ -96,6 +103,7 @@ class ConsoleApp extends StatelessWidget {
           httpFlag: httpFlag,
           chosen: chosen,
           install: install,
+          window: window,
         ),
       ),
     );

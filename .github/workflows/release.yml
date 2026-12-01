@@ -220,8 +220,11 @@ jobs:
           # imagemagick for the one icon size the macOS ladder does not carry.
           # The build skips it rather than failing when absent, so this is what
           # keeps a *released* image from quietly losing its 48.
+          # libx11-dev and libxi-dev for the tray and window plugins' native
+          # library. Their tray icon speaks D-Bus itself, so no indicator
+          # library is linked or bundled.
           sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev \
-            imagemagick
+            libx11-dev libxi-dev imagemagick
 
       - name: Build and package
         # bash on Windows too: the script is the same on every host.

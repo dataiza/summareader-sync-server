@@ -37,6 +37,11 @@ dependencies:
   # here because code that imports a package must depend on it.
   web: ^1.1.0
 
+  # The tray icon and the window that hides into it. The newest each that
+  # this SDK resolves: the next releases need Dart 3.14.
+  tray_manager: ^0.8.3
+  window_manager: ^0.6.0
+
 dev_dependencies:
   flutter_test:
     sdk: flutter
@@ -46,6 +51,11 @@ dev_dependencies:
 
 flutter:
   uses-material-design: true
+
+  # The tray icon, which is the app's own icon. Named where it already is
+  # rather than copied, so there is one file to change; see lib/src/tray.dart.
+  assets:
+    - macos/Runner/Assets.xcassets/AppIcon.appiconset/app_icon_64.png
 
   # Bundled, and copied here by scripts/sync-ui.sh. The package names these
   # two families in every style it defines; without the files the console

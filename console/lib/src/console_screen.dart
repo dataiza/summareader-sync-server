@@ -19,6 +19,7 @@ import 'updates.dart';
 import 'second_launch.dart';
 import 'server.dart';
 import 'service.dart';
+import 'tray.dart';
 
 /// The console: everything that has to talk to a process, a socket or systemd,
 /// wrapped around the view that draws it.
@@ -34,7 +35,13 @@ class ConsoleScreen extends StatefulWidget {
     this.environment,
     this.install = false,
     this.updateKey,
+    this.window,
   });
+
+  /// The window's own controls and its tray icon. Null in a test, which has
+  /// neither a desktop to put an icon on nor a window to hide; the console
+  /// then closes the way it did before there was a tray.
+  final WindowControls? window;
 
   /// Whether the console was started with `--install` (card 1007): the menu
   /// question is answered yes without being asked, also after an earlier no,
@@ -107,6 +114,10 @@ class _ConsoleScreenState extends State<ConsoleScreen>
   /// window has to take effect without restarting the console, and a final
   /// field cannot.
   late String _dir;
+
+  /// Whether the tray icon is up, which makes the close button hide the
+  /// window rather than end the console.
+  bool _tray = false;
 
   @override
   void initState() {
@@ -214,6 +225,26 @@ class _ConsoleScreenState extends State<ConsoleScreen>
     // the channel stays silent.
     listenForLaunches(_anotherCopyStarted);
 
+    if (widget.window case final window?) {
+      unawaited(
+        window
+            .keepInTray(
+              onOpen: window.bringBack,
+              onQuit: _quit,
+              // Hidden, not closed: the process stays and with it the
+              // server, which ends with this process and not with the window.
+              onClose: window.hide,
+            )
+            .then((up) {
+              if (!up || !mounted) return;
+              setState(() {
+                _tray = true;
+                _state = _state.withTray(true);
+              });
+            }),
+      );
+    }
+
     unawaited(_refresh());
     _poll.start();
 
@@ -252,8 +283,13 @@ class _ConsoleScreenState extends State<ConsoleScreen>
   /// is [didRequestAppExit]; a `kill` or a session ending is the signals wired
   /// up in [initState]; a SIGKILL or a crash delivers nothing to anybody, and
   /// for that the child watches the pid it was given — see [supervisedArgv].
-  Future<void> _stopWhatWeStarted() async {
-    if (!_server.managed) await _server.stop();
+  Future<void> _stopWhatWeStarted() => _server.stopIfOwned();
+
+  /// Quit in the tray's menu: the same shutdown as closing a window that has
+  /// no tray to go to.
+  Future<void> _quit() async {
+    await _stopWhatWeStarted();
+    widget.window?.quit();
   }
 
   @override
@@ -279,6 +315,9 @@ class _ConsoleScreenState extends State<ConsoleScreen>
     String version,
     List<String> args,
   ) async {
+    // First, and whatever is decided below: a window hidden in the tray is
+    // not raised by the runner, and a question asked in it would go unseen.
+    widget.window?.bringBack();
     final offer = offersSwitch(
       path: path,
       version: version,
@@ -362,6 +401,7 @@ class _ConsoleScreenState extends State<ConsoleScreen>
         updateInstalled: _state.updateInstalled,
         fingerprint: _server.fingerprint,
         password: _server.tokens.operator,
+        tray: _tray,
       );
     });
   }
