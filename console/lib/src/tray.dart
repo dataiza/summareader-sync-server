@@ -54,13 +54,15 @@ class Tray {
   /// collected, and an item's listener is what the item does.
   final List<Object> _held = [];
 
-  Future<void> show({
+  /// False when the plugin could not make the icon or its menu, in which case
+  /// nothing is shown.
+  Future<bool> show({
     required VoidCallback onOpen,
     required Future<void> Function() onQuit,
   }) async {
     final icon = TrayIcon.create();
     final menu = Menu.create();
-    if (icon == null || menu == null) return;
+    if (icon == null || menu == null) return false;
     icon.icon = ImageAsset.fromAsset(_iconAsset);
     icon.setTooltip('SummaReader Sync Server');
     for (final (label, action) in [
@@ -81,7 +83,21 @@ class Tray {
     icon.setContextMenuTrigger(ContextMenuTrigger.clicked);
     icon.setVisible(true);
     _held.addAll([icon, menu]);
+    return true;
   }
+}
+
+/// Hands the close button to the tray, in that order: only an icon that is
+/// actually up may take it, or closing would hide the window where nothing
+/// can bring it back. False, with [hookClose] never called, otherwise.
+Future<bool> closeIntoTray({
+  required Future<bool> Function() available,
+  required Future<bool> Function() showTray,
+  required VoidCallback hookClose,
+}) async {
+  if (!await available() || !await showTray()) return false;
+  hookClose();
+  return true;
 }
 
 /// The window's own controls, as the console screen uses them. One class so
@@ -100,15 +116,17 @@ class WindowControls {
     required VoidCallback onClose,
   }) async {
     final window = _window;
-    if (window == null || !await trayAvailable()) return false;
-    await _tray.show(onOpen: onOpen, onQuit: onQuit);
-    window.addListener((event) {
-      if (event is WindowCloseRequestedEvent) {
-        event.request.cancel();
-        onClose();
-      }
-    });
-    return true;
+    if (window == null) return false;
+    return closeIntoTray(
+      available: trayAvailable,
+      showTray: () => _tray.show(onOpen: onOpen, onQuit: onQuit),
+      hookClose: () => window.addListener((event) {
+        if (event is WindowCloseRequestedEvent) {
+          event.request.cancel();
+          onClose();
+        }
+      }),
+    );
   }
 
   void hide() => _window?.hide();

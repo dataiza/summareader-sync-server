@@ -43,6 +43,33 @@ void main() {
     });
   }, skip: !Platform.isLinux);
 
+  group('handing the close button to the tray', () {
+    Future<(bool, bool)> attempt({
+      required bool available,
+      required bool shown,
+    }) async {
+      var hooked = false;
+      final up = await closeIntoTray(
+        available: () async => available,
+        showTray: () async => shown,
+        hookClose: () => hooked = true,
+      );
+      return (up, hooked);
+    }
+
+    test('an icon that is up takes it', () async {
+      expect(await attempt(available: true, shown: true), (true, true));
+    });
+
+    test('an icon the plugin could not make does not', () async {
+      expect(await attempt(available: true, shown: false), (false, false));
+    });
+
+    test('no tray does not', () async {
+      expect(await attempt(available: false, shown: true), (false, false));
+    });
+  });
+
   group('stopping on the way out', () {
     test('a server this window started is stopped', () async {
       final server = _Server(managed: false);
