@@ -231,6 +231,15 @@ cd console && flutter run -d linux    # from source
 ./scripts/build.sh --console          # or built, into console/build/
 ```
 
+On Windows the release is an installer, `summareader-sync-console-windows-x64-setup.exe`,
+which puts the console and its server in `Program Files\SummaReader Sync` (or
+your own programs folder when installed for you alone). It is not signed, so
+Windows shows "Windows protected your PC": choose **More info**, then **Run
+anyway**; that is expected, and antivirus may ask too. The installer sets up no
+service; do that from the window (*Run from boot*). Uninstalling removes the
+program and runs `service uninstall --user` and `--system`, and keeps the
+library.
+
 `run.sh gui` is a convenience rather than a subcommand — the console is a
 separate program, and the server binary has no `gui` in it any more. It runs
 the release build when one exists and falls back to `flutter run` when it does
