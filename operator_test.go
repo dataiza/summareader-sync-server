@@ -1,10 +1,15 @@
 package main
 
 import (
+	"crypto/tls"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"strings"
 	"testing"
+
+	"github.com/pocketbase/pocketbase/core"
 )
 
 func TestOperatorTokenIsItsOwnCredential(t *testing.T) {
@@ -284,6 +289,63 @@ func TestPlainHTTPIsOnlyForThisMachine(t *testing.T) {
 	} {
 		if got := loopbackURL(raw); got != want {
 			t.Errorf("loopbackURL(%q) = %v, want %v", raw, got, want)
+		}
+	}
+}
+
+// callOperator posts to an operator route through the routes registerRoutes
+// sets up, from the given address, with or without TLS.
+func callOperator(t *testing.T, app core.App, path, body, remote string, overTLS bool) int {
+	t.Helper()
+	request := httptest.NewRequest(http.MethodPost, path, strings.NewReader(body))
+	request.RemoteAddr = remote
+	request.Header.Set("Authorization", "Bearer op")
+	request.Header.Set("Content-Type", "application/json")
+	if overTLS {
+		request.TLS = &tls.ConnectionState{}
+	}
+	recorder := httptest.NewRecorder()
+	builtinsMux(t, app).ServeHTTP(recorder, request)
+	return recorder.Code
+}
+
+// Card 1175: under --insecure-http the operator token would cross the LAN in
+// clear on the action routes too, not only on the page's. This machine is
+// the exception, because `summareader-sync devices` talks to a local
+// --insecure-http server over plain http and nothing leaves the box.
+func TestOperatorActionsRefusePlainHTTPFromTheLAN(t *testing.T) {
+	app, _ := newTestApp(t)
+	t.Setenv("SUMMAREADER_OPERATOR_TOKEN", "op")
+	device, err := createAccount(app, "", "Desktop")
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := `{"device":"` + device.DeviceID + `","label":"Laptop"}`
+	for _, path := range []string{"/operator/rename", "/operator/revoke", "/operator/resume"} {
+		if got := callOperator(t, app, path, body, fromLAN, false); got != http.StatusNotFound {
+			t.Errorf("%s over plain HTTP from the LAN: %d, want 404", path, got)
+		}
+		if got := callOperator(t, app, path, body, fromThisHost, false); got != http.StatusOK {
+			t.Errorf("%s over plain HTTP from this machine: %d, want 200", path, got)
+		}
+		if got := callOperator(t, app, path, body, fromLAN, true); got != http.StatusOK {
+			t.Errorf("%s over TLS from the LAN: %d, want 200", path, got)
+		}
+	}
+	// A reverse proxy on this machine relaying somebody else is not this
+	// machine.
+	request := httptest.NewRequest(http.MethodPost, "/operator/rename", strings.NewReader(body))
+	request.RemoteAddr = fromThisHost
+	request.Header.Set("Authorization", "Bearer op")
+	request.Header.Set("X-Forwarded-For", "192.0.2.10")
+	recorder := httptest.NewRecorder()
+	builtinsMux(t, app).ServeHTTP(recorder, request)
+	if recorder.Code != http.StatusNotFound {
+		t.Errorf("relayed over plain HTTP: %d, want 404", recorder.Code)
+	}
+	for _, path := range []string{"/operator/remove", "/operator/enroll"} {
+		if got := callOperator(t, app, path, body, fromLAN, false); got != http.StatusNotFound {
+			t.Errorf("%s over plain HTTP from the LAN: %d, want 404", path, got)
 		}
 	}
 }

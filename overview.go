@@ -151,9 +151,17 @@ func operatorToken() string {
 // Off rather than open when no token is set, and 404 rather than 401 for the
 // same reason handleOverview does it: a route that answers "unauthorized" has
 // told you it exists.
+//
+// Absent, too, over plain HTTP (--insecure-http) from anywhere but this
+// machine, so that no operator route can be added that forgets to refuse it:
+// the token would cross the network in clear. Card 1175. This machine is let
+// through because `summareader-sync devices` and the window talk to a local
+// --insecure-http server that way, and nothing leaves the box; a reverse
+// proxy here relaying somebody else is not this machine (see
+// fromThisMachine).
 func operatorOK(e *core.RequestEvent) (bool, error) {
 	want := operatorToken()
-	if want == "" {
+	if want == "" || (plainHTTP(e) && !fromThisMachine(e.Request)) {
 		return false, e.NotFoundError("", nil)
 	}
 	token := strings.TrimPrefix(e.Request.Header.Get("Authorization"), "Bearer ")

@@ -5,6 +5,7 @@ release workflow refuses to publish without a section here that names it.
 
 ## Unreleased
 
+- Under `--insecure-http`, the operator routes that rename, stop, resume and remove devices answer 404 over plain HTTP from anywhere but the server's own machine, as the web page's routes already did, so the operator token is not sent across the network in the clear. `summareader-sync devices` against `http://127.0.0.1` keeps working.
 - The pairing QR code is drawn black on white in the dark theme too. It was drawn light on dark there, and phone cameras did not recognise it. Clicked, it opens at 0.4 of the screen's shorter side rather than 0.8.
 
 ## 3.5.0

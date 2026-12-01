@@ -387,6 +387,11 @@ The page is off while `--insecure-http` is on. It answers only over TLS, so the
 token is never typed into a page that might have arrived in the clear, and
 under `--insecure-http` the server cannot tell the two apart. With no token, or
 over plain HTTP, `/`, `/pair` and every file of the page answer 404.
+The other `/operator/` routes (renaming, stopping and removing devices) answer
+plain HTTP only from this machine, which is how `summareader-sync devices` and
+the console reach a local server under `--insecure-http`; from anywhere else
+they answer 404 as well, so the operator token never crosses the network in
+the clear.
 
 With no library yet the button is **Create first device**, which makes the
 library and its first device; with one it is **Add a device**, a token into
