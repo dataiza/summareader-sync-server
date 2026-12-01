@@ -3,6 +3,10 @@
 The version a release is tagged with is the one in `version.go`, and the
 release workflow refuses to publish without a section here that names it.
 
+## Unreleased
+
+- `GET /operator/config` lists every setting with its value, the layer that decided it (`default`, `file`, `env` or `flag`) and whether the page may change it; tokens are reported only as set or not. `PUT /operator/config` saves `http`, `public_url` and `pair_idle_minutes` to the config file when neither the environment nor a flag sets them, and answers that a restart is needed. Both are on the operator token.
+
 ## 3.3.0
 
 - **The server page's *Delete synced data* now empties the whole server**: every library, account, device, recovery code and picture file, keeping only the instance id. Devices keep their own libraries and are refused until connected again, the first one with only the address, since a server with no accounts provisions "My devices" for the first caller. A device's own wipe (`/wipe`) is unchanged.

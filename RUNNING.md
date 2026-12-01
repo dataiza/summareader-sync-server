@@ -393,6 +393,19 @@ curl -k -X POST https://127.0.0.1:8099/operator/pairing \
 # {"first":false,"server":"…","payload":"…","qr_svg":"<svg…","fingerprint":"…"}
 ```
 
+`GET /operator/config` lists each setting with its `value`, its `source`
+(`default`, `file`, `env` or `flag`) and whether it is `editable`; the two
+tokens are shown only as `set`. `PUT /operator/config` with a JSON object
+saves `http`, `public_url` and `pair_idle_minutes` to the config file and
+answers `{"saved":[…],"restart":true}`: the change takes effect when the
+server restarts. A key set by the environment or a flag, or not one of those
+three, is refused with 409 and nothing is written; an invalid value is 400.
+
+```sh
+curl -k -X PUT https://127.0.0.1:8099/operator/config \
+  -H "Authorization: Bearer <operator-token>" -d '{"pair_idle_minutes":30}'
+```
+
 ## Docker
 
 ```sh

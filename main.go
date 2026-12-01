@@ -459,6 +459,9 @@ func registerRoutes(e *core.ServeEvent) error {
 	e.Router.POST("/operator/pairing", handlePairingCode)
 	// Every device, for the page's list; its buttons use the routes above.
 	e.Router.GET("/operator/devices", handleOperatorDevices)
+	// Each setting with the layer that decided it, and the safe ones writable.
+	e.Router.GET("/operator/config", handleConfigGet)
+	e.Router.PUT("/operator/config", handleConfigPut)
 
 	// Not part of the contract — it exists so a client can tell "wrong URL"
 	// from "right URL, no data", which §9.3 turns into four different prompts.
