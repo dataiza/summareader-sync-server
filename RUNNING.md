@@ -346,17 +346,16 @@ except that it keeps its instance id. Each device keeps its own library; its
 token is refused afterwards, so the app shows it as unpaired. The first app to
 press Sync now with only the address makes "My devices" again, and the others
 join with a code. This is not the wipe a device asks for (`POST /wipe`), which
-empties its own library and keeps the account and devices. When the rows are gone the server compacts its database (`VACUUM`, then trims the write-ahead log), so the space goes back to the disk rather than staying in the file for reuse; the page says *Compacting the database…* meanwhile, and uploads stay refused until it ends. The browser warns once about the
+empties its own library and keeps the account and devices. When the rows are gone the server compacts its database (`VACUUM`, then trims the write-ahead log), so the space goes back to the disk rather than staying in the file for reuse; the page says *Compacting the database…* meanwhile, and everything stays refused until it ends. The browser warns once about the
 certificate: compare the fingerprint the page shows with the one in the
 server log before going on.
 
 The deletion runs on the server, a few thousand rows at a time, and the page
 shows how far it has got; a reload
 picks the progress up again, and a second press while it runs starts nothing
-(`GET /operator/wipe` gives the same figures, on the same token). Uploads to a
-library being emptied are refused with 503 and the app sends them on its next
-sync. If the server stops halfway, the libraries are left partly emptied and
-the accounts still exist: delete again to finish it.
+(`GET /operator/wipe` gives the same figures, on the same token). Uploads, and new
+accounts and devices, are refused with 503 while it runs; afterwards a device's
+token is refused too. If the server stops halfway, the libraries are left partly emptied: delete again to finish it.
 
 The page is off while `--insecure-http` is on. It answers only over TLS, so the
 token is never typed into a page that might have arrived in the clear, and

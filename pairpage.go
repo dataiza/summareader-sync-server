@@ -98,6 +98,9 @@ func handlePairingCode(e *core.RequestEvent) error {
 	if ok, err := operatorOK(e); !ok {
 		return err
 	}
+	if operatorWipeNow().Running {
+		return wipeInProgress(e)
+	}
 
 	var body struct {
 		Label string `json:"label"`
@@ -368,17 +371,18 @@ func runOperatorWipe(app core.App, ids []string) {
 		operatorWipe.Error = "could not delete everything"
 		return
 	}
-	app.Logger().Warn("library emptied from the server page",
+	app.Logger().Warn("server emptied from the server page",
 		"entries", operatorWipe.EntriesRemoved, "blobs", operatorWipe.BlobsRemoved)
 }
 
 // removeAllAccounts deletes what the per-account wipe keeps: devices, events
-// and the accounts, then the pictures' directory. The rows go in one
+// and the accounts, and again every entry and picture row whatever account it
+// names, so that a run with no accounts left still repairs a leftover. Then the pictures' directory. The rows go in one
 // transaction, so a failure leaves the accounts as they were and the wipe can
 // be run again.
 func removeAllAccounts(app core.App) error {
 	err := app.RunInTransaction(func(tx core.App) error {
-		for _, table := range []string{collDevices, collEvents, collAccounts} {
+		for _, table := range []string{collDevices, collEvents, collAccounts, collEntries, collBlobs} {
 			if _, err := tx.DB().Delete(table, dbx.NewExp("1=1")).Execute(); err != nil {
 				return err
 			}

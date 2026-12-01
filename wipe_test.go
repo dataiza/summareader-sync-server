@@ -279,3 +279,57 @@ func TestADeviceTokenFromBeforeTheOperatorWipeIsRefused(t *testing.T) {
 		t.Fatalf("the old token answered %d", res.Code)
 	}
 }
+
+// An account made while the wipe runs is refused, and a second delete empties
+// every table whatever is left in it.
+func TestNoAccountIsMadeDuringTheOperatorWipe(t *testing.T) {
+	app := emptyTestApp(t)
+	t.Setenv("SUMMAREADER_OPERATOR_TOKEN", "op")
+	smallBatches(t, 2)
+	first, err := createAccount(app, "My library", "Phone")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 5; i++ {
+		if _, err := appendEntry(app, first.AccountID, first.DeviceID, "x"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	paused, release := pauseAfterFirstBatch(t)
+	if recorder, err := callPairing(t, app, handleOperatorWipe, http.MethodPost, "h", "op", `{"confirm":"delete"}`); err != nil || recorder.Code != http.StatusAccepted {
+		t.Fatalf("wipe: %v %d", err, recorder.Code)
+	}
+	<-paused
+	if res := callCreateAccount(t, app, first.Token); res.Code != http.StatusServiceUnavailable {
+		t.Fatalf("an account during the wipe answered %d", res.Code)
+	}
+	release()
+	waitForOperatorWipe(t, app)
+
+	// A leftover row, as a race would have left it.
+	ghost := core.NewRecord(mustCollection(t, app, collEntries))
+	ghost.Set("account", "ghost")
+	ghost.Set("seq", 1)
+	ghost.Set("payload", "x")
+	if err := app.Save(ghost); err != nil {
+		t.Fatal(err)
+	}
+	if recorder, err := callPairing(t, app, handleOperatorWipe, http.MethodPost, "h", "op", `{"confirm":"delete"}`); err != nil || recorder.Code != http.StatusAccepted {
+		t.Fatalf("second wipe: %v %d", err, recorder.Code)
+	}
+	waitForOperatorWipe(t, app)
+	for _, coll := range []string{collAccounts, collDevices, collEvents, collEntries, collBlobs} {
+		if n, _ := app.CountRecords(coll); n != 0 {
+			t.Fatalf("%s still holds %d rows", coll, n)
+		}
+	}
+}
+
+func mustCollection(t *testing.T, app core.App, name string) *core.Collection {
+	t.Helper()
+	c, err := app.FindCollectionByNameOrId(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c
+}

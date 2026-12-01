@@ -430,9 +430,9 @@ func TestPairingStateCarriesTheIdleLimit(t *testing.T) {
 	}
 }
 
-// The page's Delete data: the library's log and pictures go, the devices and
-// the library itself stay, and every device is told who emptied it.
-func TestOperatorWipeEmptiesTheLibraryAndKeepsTheDevices(t *testing.T) {
+// The page's Delete data: the library's log and pictures go, and so do the
+// devices and the account.
+func TestOperatorWipeEmptiesTheLibraryAndRemovesTheDevices(t *testing.T) {
 	app := emptyTestApp(t)
 	t.Setenv("SUMMAREADER_OPERATOR_TOKEN", "op")
 	first, err := createAccount(app, "My library", "Phone")
