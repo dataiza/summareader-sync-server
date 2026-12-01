@@ -1,3 +1,18 @@
+# The operator's web page. Flutter compiles it to static files that the Go
+# stage embeds, so the host needs no Flutter. It runs on the build platform
+# because the output is the same whichever architecture the image is for.
+# 3.44.0 is the newest tag this image is published under; CI builds with 3.47.0.
+FROM --platform=$BUILDPLATFORM ghcr.io/cirruslabs/flutter:3.44.0 AS web
+WORKDIR /src
+COPY console/pubspec.yaml console/pubspec.lock console/analysis_options.yaml console/
+COPY console/lib console/lib
+COPY console/web console/web
+COPY console/assets console/assets
+COPY console/packages console/packages
+COPY scripts/build-web.sh scripts/build-web.sh
+COPY webui webui
+RUN scripts/build-web.sh
+
 # Build.
 #
 # CGO off, because PocketBase uses a pure-Go SQLite. That is what makes the
@@ -12,6 +27,7 @@ COPY go.mod go.sum ./
 RUN go mod download
 
 COPY . .
+COPY --from=web /src/webui ./webui
 
 # Static, stripped, and reproducible enough to compare two builds of the same
 # commit. -trimpath keeps the build machine's paths out of the binary.

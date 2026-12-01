@@ -40,6 +40,9 @@ version="$(sed -n 's/^const version = "\(.*\)"$/\1/p' version.go)"
 # different. -trimpath keeps the building machine's paths out of the binary.
 build_server() {
   local goos="$1" goarch="$2" dest="$3"
+  # The page the server embeds. Every caller builds a server, so every caller
+  # gets it from here; once built it serves the rest of the invocation.
+  [ -f webui/index.html ] || scripts/build-web.sh
   CGO_ENABLED=0 GOOS="$goos" GOARCH="$goarch" \
     go build -trimpath -ldflags="-s -w" -o "$dest" .
 }

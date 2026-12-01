@@ -11,3 +11,12 @@
 !*.go
 # Embedded into the binary with go:embed; a build without it does not compile.
 !webui
+# The web page is built from these inside the image.
+!console/pubspec.yaml
+!console/pubspec.lock
+!console/analysis_options.yaml
+!console/lib
+!console/web
+!console/assets
+!console/packages
+!scripts/build-web.sh

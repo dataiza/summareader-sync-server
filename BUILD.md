@@ -46,6 +46,11 @@ CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -ldflags="-s -w" \
 `darwin/amd64` all work from any of them. `-s -w` drops the debug information,
 which is a third of the size and nothing else.
 
+The operator's web page is built by `scripts/build-web.sh` into `webui/`, and
+the server embeds it. Every script, the Dockerfile, CI and the release run it
+first. Without it `go build` and `go test` still work, and the server shows a
+placeholder at `/`.
+
 No build tags, and no dependency for reading its own configuration: the JSON
 file described in [RUNNING.md](RUNNING.md#configuration) is `encoding/json` and
 `os`, which is the whole of what a config file needs and the reason this still
@@ -97,7 +102,8 @@ compare against.
 
 ## No Go toolchain at all
 
-Docker builds the server for you — the image compiles it:
+Docker builds the server for you — the image builds the web page with Flutter
+and compiles the server, so the host needs neither:
 
 ```sh
 docker compose build
@@ -110,6 +116,9 @@ docker compose build
 go test ./...                   # the server
 cd console && flutter test      # the console
 ```
+
+`flutter test` covers the screens and `go test` the serving of the page. After
+`scripts/build-web.sh`, `go test` also checks the real bundle.
 
 `docs/desktop-window.png` — the screenshot in [RUNNING.md](RUNNING.md) — is a
 Flutter golden, drawn by a widget test with no display involved, not

@@ -9,6 +9,7 @@
 
 services:
   sync:
+    # The image builds the web page itself, so the host needs no Flutter.
     build: .
     image: summareader-sync:local
     restart: unless-stopped
