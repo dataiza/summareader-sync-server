@@ -115,12 +115,16 @@ void main() {
       MaterialApp(
         home: Builder(
           builder: (context) => TextButton(
-            onPressed: () => showServerCode(
+            onPressed: () => showInvite(
               context,
-              server: 'https://sync.example',
-              token: 't',
+              code: 'ABCDEFGH',
+              expires: DateTime(2026, 12, 1, 10, 15),
+              payload: invitePayload(
+                'https://sync.example',
+                'ABCDEFGH',
+                fingerprint: 'ab' * 32,
+              ),
               fingerprint: 'ab' * 32,
-              first: false,
             ),
             child: const Text('go'),
           ),
@@ -136,13 +140,12 @@ void main() {
     await tester.pump();
     expect(
       copied.single,
-      pairingPayload('https://sync.example', 't', fingerprint: 'ab' * 32),
+      invitePayload('https://sync.example', 'ABCDEFGH', fingerprint: 'ab' * 32),
     );
     // copySecret clears the clipboard a minute later.
     await tester.pump(const Duration(seconds: 61));
     expect(find.text('Which address the code names:'), findsNothing);
-    expect(find.textContaining('does not carry the key'), findsOneWidget);
-    expect(find.textContaining('Account'), findsNothing);
+    expect(find.text('ABCD-EFGH'), findsOneWidget);
   });
 
   group('the code can be enlarged', () {
@@ -154,12 +157,11 @@ void main() {
         MaterialApp(
           home: Builder(
             builder: (context) => TextButton(
-              onPressed: () => showServerCode(
+              onPressed: () => showInvite(
                 context,
-                server: 'https://sync.example',
-                token: 't',
-                fingerprint: 'ab' * 32,
-                first: false,
+                code: 'ABCDEFGH',
+                expires: DateTime(2026, 12, 1, 10, 15),
+                payload: invitePayload('https://sync.example', 'ABCDEFGH'),
               ),
               child: const Text('go'),
             ),

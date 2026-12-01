@@ -54,9 +54,11 @@ class _Server {
   /// for an unreachable server.
   int? devicesStatus = 200;
 
-  /// What `GET /operator/pairing` says the server holds; the page labels its
-  /// button from this and not from the device list.
-  int libraries = 1;
+  /// One-time server codes `/operator/devices` says are unspent.
+  int invites = 0;
+
+  /// How many times `DELETE /operator/invites` was asked.
+  int cancelledInvites = 0;
 
   (int, Map<String, dynamic>)? pairAnswer;
 
@@ -81,10 +83,11 @@ class _Server {
     if (request.method == 'POST') {
       posts.add((path, jsonDecode(request.body)));
     }
+    if (request.method == 'DELETE') cancelledInvites++;
     final (status, body) = switch ((request.method, path)) {
       ('GET', '/operator/pairing') => (
         200,
-        <String, dynamic>{'libraries': libraries, 'fingerprint': 'ab' * 32},
+        <String, dynamic>{'fingerprint': 'ab' * 32},
       ),
       ('GET', '/operator/devices') => switch (devicesStatus) {
         null => throw http.ClientException('down'),
@@ -97,11 +100,13 @@ class _Server {
             'computed_at': '2026-11-30T10:00:00Z',
             'accounts': 1,
             'libraries': libraryRows,
+            'invites': invites,
           },
         ),
         final other => (other, <String, dynamic>{}),
       },
-      ('POST', '/operator/pairing') => pairAnswer!,
+      ('POST', '/operator/invites') => pairAnswer!,
+      ('DELETE', '/operator/invites') => (200, <String, dynamic>{'ok': true}),
       ('POST', '/operator/remove') => (200, <String, dynamic>{}),
       ('POST', '/operator/wipe') => (202, _wipe(running: true)),
       ('GET', '/operator/wipe') => (
@@ -411,19 +416,18 @@ void main() {
         null,
       ),
     );
-    final payload = pairingPayload(
+    final payload = invitePayload(
       'https://sync.example:8099',
-      'tok',
+      'ABCDEFGH',
       fingerprint: 'ab' * 32,
     );
     final server = _Server()
       ..devices = []
-      ..libraries = 0
       ..pairAnswer = (
         200,
         {
-          'first': true,
-          'server': 'https://sync.example:8099',
+          'code': 'ABCDEFGH',
+          'expires_at': '2026-12-01T10:15:00Z',
           'payload': payload,
           'qr_svg': '<svg/>',
           'fingerprint': 'ab' * 32,
@@ -431,11 +435,11 @@ void main() {
       );
     final h = await _open(tester, server: server);
     await _login(tester, 'good');
-    await tester.tap(find.text('Create first device'));
+    await tester.tap(find.text('Add this server to a device'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
-    expect(server.posts.single.$1, '/operator/pairing');
-    expect(server.posts.single.$2, {'label': 'A new device'});
+    expect(server.posts.single.$1, '/operator/invites');
+    expect(find.text('ABCD-EFGH'), findsOneWidget);
     // QrImageView keeps its data private, so the code is read where the same
     // value is copied: the button beside it.
     await tester.tap(find.text('Copy code'));
@@ -452,13 +456,11 @@ void main() {
   });
 
   testWidgets('a 401 while pairing leaves no error behind', (tester) async {
-    final server = _Server()
-      ..devices = []
-      ..libraries = 0;
+    final server = _Server()..devices = [];
     await _open(tester, server: server);
     await _login(tester, 'good');
     server.password = 'changed';
-    await tester.tap(find.text('Create first device'));
+    await tester.tap(find.text('Add this server to a device'));
     await tester.pump();
     await tester.pump();
     expect(find.text('Continue'), findsOneWidget);
@@ -467,39 +469,28 @@ void main() {
     expect(find.text('unauthorized'), findsNothing);
   });
 
-  testWidgets("the page labels the button from the server's library count", (
-    tester,
-  ) async {
+  testWidgets('a refused code is said', (tester) async {
     final server = _Server()
-      ..devices = []
-      ..libraries = 1;
+      ..pairAnswer = (500, {'error': 'could not make a code'});
     await _open(tester, server: server);
     await _login(tester, 'good');
-    expect(find.text('Add a device'), findsOneWidget);
-    expect(find.text('Create first device'), findsNothing);
-
-    // Read again on every refresh, not only at sign-in.
-    server.libraries = 0;
-    await tester.pump(const Duration(seconds: 61));
+    await tester.tap(find.text('Add this server to a device'));
     await tester.pump();
-    expect(find.text('Create first device'), findsOneWidget);
+    await tester.pump();
+    expect(find.text('could not make a code'), findsOneWidget);
   });
 
-  testWidgets('two libraries: the refusal is shown', (tester) async {
-    final server = _Server()
-      ..pairAnswer = (
-        409,
-        {'error': 'more than one library here — use the console'},
-      );
+  // Card 1199: unspent server codes are counted on a line of their own, and
+  // Cancel unused codes cancels them with the unused device tokens.
+  testWidgets('unspent server codes are counted and cancelled', (tester) async {
+    final server = _Server()..invites = 3;
     await _open(tester, server: server);
     await _login(tester, 'good');
-    await tester.tap(find.text('Add a device'));
+    expect(find.text('3 server codes not used yet'), findsOneWidget);
+    await tester.tap(find.text('Cancel unused codes'));
     await tester.pump();
     await tester.pump();
-    expect(
-      find.text('more than one library here — use the console'),
-      findsOneWidget,
-    );
+    expect(server.cancelledInvites, 1);
   });
 
   testWidgets('a wipe asks for the word, then follows the progress', (

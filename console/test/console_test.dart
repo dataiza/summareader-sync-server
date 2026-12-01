@@ -196,16 +196,24 @@ void main() {
   // still draws, still scans, and the phone quietly refuses it. And the
   // missing key is the point — the app's own pairing code carries the
   // library key, this one must not, because the server has never had it.
-  test('the pairing code carries the address and token and no key', () {
-    final payload = pairingPayload('http://192.168.1.24:8099', 'tok-43-chars');
+  // Card 1199: an address, a fingerprint and a one-time code — never a token,
+  // never a key. The server's own payload (invites.go) is the same bytes.
+  test('the pairing code carries the address and the server code only', () {
+    final payload = invitePayload('https://192.168.1.24:8099', 'ABCDEFGH');
 
     expect(
       payload,
-      '{"version":2,"server":"http://192.168.1.24:8099",'
-      '"device_token":"tok-43-chars"}',
+      '{"version":3,"server":"https://192.168.1.24:8099",'
+      '"invite":"ABCDEFGH"}',
     );
-    expect(payload, isNot(contains('"k"')));
+    expect(
+      invitePayload('https://h:1', 'ABCDEFGH', fingerprint: 'ab'),
+      '{"version":3,"server":"https://h:1","invite":"ABCDEFGH",'
+      '"server_fingerprint":"ab"}',
+    );
+    expect(payload, isNot(contains('token')));
     expect(payload, isNot(contains('key')));
+    expect(groupedInvite('ABCDEFGH'), 'ABCD-EFGH');
   });
 
   // A machine with Docker on it holds several private addresses and only some
@@ -314,28 +322,36 @@ void main() {
     expect(privateV4(InternetAddress('8.8.8.8')), isFalse);
   });
 
-  // The third button asks two different questions and used to ask the wrong
-  // one twice. With a library already on the server, offering to create a
-  // first device again creates a second, unrelated one — which syncs nothing
-  // and looks like it worked.
-  test('the pairing button knows whether there is already a library', () {
-    expect(pairButtonText(0), 'Create first device');
-    expect(pairButtonText(3), 'Add a device');
-  });
+  // Card 1199: one button, whatever the server holds. A device makes its own
+  // library with the code; the window no longer makes one for it.
+  testWidgets('the add button wants a running server', (tester) async {
+    Future<void> show(bool running) => tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: ConsoleView(
+            state: ConsoleState(
+              dir: '/d',
+              addr: '127.0.0.1:8099',
+              running: running,
+              serverBinary: '/bin/summareader-sync',
+            ),
+            onPair: () {},
+          ),
+        ),
+      ),
+    );
+    PillButton button() => tester.widget<PillButton>(
+      find.widgetWithText(PillButton, 'Add this server to a device'),
+    );
 
-  test(
-    'the pairing button asks the server when it can, else the last count',
-    () {
-      PairRoute route(bool running, String? fp, int libraries) =>
-          pairRoute(running: running, fingerprint: fp, libraries: libraries);
-      expect(route(true, 'ab', 1), PairRoute.server);
-      expect(route(true, 'ab', 0), PairRoute.server);
-      expect(route(false, 'ab', 0), PairRoute.firstDeviceLocally);
-      expect(route(true, null, 0), PairRoute.firstDeviceLocally);
-      expect(route(false, null, 1), PairRoute.explainAdd);
-      expect(route(true, null, 1), PairRoute.explainAdd);
-    },
-  );
+    await show(false);
+    expect(button().onTap, isNull);
+    expect(find.text('Start the server to add a device.'), findsOneWidget);
+
+    await show(true);
+    expect(button().onTap, isNotNull);
+    expect(find.text('Start the server to add a device.'), findsNothing);
+  });
 
   group('the web page address', () {
     test('the web page address is https on the bind host', () {
@@ -595,17 +611,6 @@ void main() {
     });
   });
 
-  test(
-    'the library count is what the server says, else what devices prove',
-    () {
-      expect(knownLibraries(reported: 0, devices: 3, last: 1), 0);
-      expect(knownLibraries(reported: 2, devices: 0, last: 0), 2);
-      expect(knownLibraries(devices: 3, last: 0), greaterThanOrEqualTo(1));
-      expect(knownLibraries(devices: 0, last: 1), 1);
-      expect(knownLibraries(devices: 0, last: 0), 0);
-    },
-  );
-
   // Who owns the server, said in the one place that decides it. With a unit
   // installed the console drives systemctl and never starts a child of its
   // own: two processes writing one SQLite file is how a sync server corrupts
@@ -760,11 +765,7 @@ void main() {
   group('the pairing window', () {
     const fingerprint =
         'f32b2c8bd7968e71a17942945566c256da5c3603e57f3ab6f4c288efc57c50ae';
-    const device = FirstDevice(
-      accountId: 'acc',
-      deviceId: 'dev',
-      token: 'a-token',
-    );
+    final expires = DateTime(2026, 12, 1, 10, 15);
 
     Future<List<String>> open(
       WidgetTester tester,
@@ -794,11 +795,11 @@ void main() {
         MaterialApp(
           home: Builder(
             builder: (context) => TextButton(
-              onPressed: () => showFirstDeviceToken(
+              onPressed: () => showInvite(
                 context,
-                device,
-                addr,
-                const [],
+                code: 'ABCDEFGH',
+                expires: expires,
+                addr: addr,
                 fingerprint: certificate,
               ),
               child: const Text('open'),
@@ -819,8 +820,9 @@ void main() {
       await tester.pump();
 
       final code = jsonDecode(copied.single) as Map<String, dynamic>;
+      expect(code['version'], 3);
       expect(code['server'], 'https://10.10.20.1:8099');
-      expect(code['device_token'], 'a-token');
+      expect(code['invite'], 'ABCDEFGH');
       expect(code['server_fingerprint'], fingerprint);
 
       // Card 1033: the code is a password, and the clipboard keeps it for any
@@ -829,27 +831,15 @@ void main() {
       expect(copied.last, isEmpty);
     });
 
-    testWidgets('and the token, and leaves something copied since', (
-      tester,
-    ) async {
-      final copied = await open(tester, '10.10.20.1:8099');
-
-      await tester.tap(find.text('Copy token'));
-      await tester.pump();
-      expect(copied, ['a-token']);
-      await tester.pump(const Duration(seconds: 61));
-      expect(copied.last, isEmpty);
-
-      // Something the person copied after it is theirs, and stays.
-      await tester.tap(find.text('Copy token'));
-      await tester.pump();
-      copied.add('something else');
-      await tester.pump(const Duration(seconds: 61));
-      expect(copied.last, 'something else');
+    testWidgets('shows the code as text, with its expiry', (tester) async {
+      await open(tester, '10.10.20.1:8099');
+      expect(find.text('ABCD-EFGH'), findsOneWidget);
+      expect(find.textContaining('until 10:15'), findsOneWidget);
+      expect(find.text('Copy token'), findsNothing);
     });
 
     // Card 1033: without a certificate the code would name http://, and the
-    // token would cross the network in the clear.
+    // code would cross the network in the clear.
     testWidgets('with no certificate, draws no code for the network', (
       tester,
     ) async {
@@ -860,13 +850,13 @@ void main() {
       expect(find.textContaining('first start'), findsOneWidget);
     });
 
-    testWidgets('with no address to name, offers the token alone', (
+    testWidgets('with no address to name, offers the code alone', (
       tester,
     ) async {
       await open(tester, '127.0.0.1:8099');
 
       expect(find.text('Copy code'), findsNothing);
-      expect(find.text('Copy token'), findsOneWidget);
+      expect(find.text('ABCD-EFGH'), findsOneWidget);
     });
   });
 
@@ -1180,55 +1170,11 @@ void _polling() {
 
 void _serverIssuedCode() {
   group('the code the server can draw', () {
-    test('carries an address and a token, and no key', () {
-      // The server has never held a key and cannot put one in. What it can do
-      // is save somebody typing an address and a token, which is exactly what
-      // the app accepts a keyless code for.
-      final decoded =
-          jsonDecode(pairingPayload('http://10.0.0.2:8099', 'a-token'))
-              as Map<String, dynamic>;
-
-      expect(decoded['server'], 'http://10.0.0.2:8099');
-      expect(decoded['device_token'], 'a-token');
-      expect(decoded.containsKey('master_key'), isFalse);
-      expect(decoded.containsKey('k'), isFalse);
-    });
-
-    test('the button says which of the two questions it is answering', () {
-      expect(pairButtonText(0), 'Create first device');
-      expect(pairButtonText(3), 'Add a device');
-    });
-
-    test(
-      'a server without a certificate is not asked for its libraries',
-      () async {
-        // Over plain http the route is not served, and asking would send the
-        // operator token in the clear on every poll for a 404.
-        final dir = Directory.systemTemp.createTempSync('console-plain');
-        addTearDown(() => dir.deleteSync(recursive: true));
-        final asked = <Uri>[];
-        final server = SyncServer(
-          exe: null,
-          dir: dir.path,
-          tokens: const Tokens(metrics: 'sesame', operator: 'open'),
-          addr: '127.0.0.1:8099',
-          client: MockClient((request) async {
-            asked.add(request.url);
-            return http.Response('', 404);
-          }),
-          managedBy: () => false,
-        );
-
-        expect(await server.pairingState(), isNull);
-        expect(asked, isEmpty);
-      },
-    );
-
     testWidgets('the window draws the code its own server issues', (
       tester,
     ) async {
-      // The window's own server has no system link. The token it issues
-      // here is the only copy, so failing after the request loses it.
+      // The window's own server has no system link, so the code names the
+      // address the window binds rather than the loopback it asked on.
       final dir = Directory.systemTemp.createTempSync('console-pair');
       addTearDown(() => dir.deleteSync(recursive: true));
       final asked = <String>[];
@@ -1237,11 +1183,12 @@ void _serverIssuedCode() {
         MockClient((request) async {
           asked.add('${request.method} ${request.url.path}');
           if (request.method == 'POST' &&
-              request.url.path == '/operator/pairing') {
+              request.url.path == '/operator/invites') {
             return http.Response(
               jsonEncode({
-                'first': true,
-                'payload': pairingPayload('https://127.0.0.1:8099', 'issued'),
+                'code': 'ABCDEFGH',
+                'expires_at': '2026-12-01T10:15:00Z',
+                'payload': invitePayload('https://127.0.0.1:8099', 'ABCDEFGH'),
               }),
               200,
             );
@@ -1265,8 +1212,10 @@ void _serverIssuedCode() {
       tester.widget<ConsoleView>(find.byType(ConsoleView)).onPair!();
       await tester.pumpAndSettle();
 
-      expect(asked, contains('POST /operator/pairing'));
-      expect(find.text('Paste this into SummaReader'), findsOneWidget);
+      expect(asked, contains('POST /operator/invites'));
+      expect(asked, isNot(contains('POST /operator/pairing')));
+      expect(find.text('Add this server to a device'), findsWidgets);
+      expect(find.text('ABCD-EFGH'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
 
@@ -1294,6 +1243,10 @@ void _serverIssuedCode() {
           if (path == '/operator/remove') {
             removed.add((jsonDecode(request.body) as Map)['device']);
             return http.Response('{}', 200);
+          }
+          if (request.method == 'DELETE' && path == '/operator/invites') {
+            removed.add('server codes');
+            return http.Response('{"ok":true}', 200);
           }
           return http.Response('', 404);
         }),
@@ -1336,7 +1289,8 @@ void _serverIssuedCode() {
       await tester.pump();
       await tester.pump();
 
-      expect(removed, ['u2']);
+      // The server codes too, and once. Card 1199.
+      expect(removed, ['u2', 'server codes']);
     });
   });
 }
@@ -1594,29 +1548,8 @@ void _theTwoPages() {
       // What is pressed rather than read stays with the card it acts on.
       expect(find.text('Start'), findsOneWidget);
       expect(find.text('Open PocketBase dashboard'), findsOneWidget);
-      expect(find.text('Create first device'), findsOneWidget);
-    });
-
-    testWidgets('a library with no devices is offered Add a device', (
-      tester,
-    ) async {
-      await tester.pumpWidget(
-        const MaterialApp(
-          home: Scaffold(
-            body: ConsoleView(
-              state: ConsoleState(
-                dir: '/d',
-                addr: '127.0.0.1:8099',
-                running: true,
-                libraries: 1,
-                devices: 0,
-              ),
-            ),
-          ),
-        ),
-      );
-      expect(find.text('Add a device'), findsOneWidget);
-      expect(find.text('Create first device'), findsNothing);
+      expect(find.text('Add this server to a device'), findsOneWidget);
+      expect(find.text('Start the server to add a device.'), findsOneWidget);
     });
 
     testWidgets('one press reaches everything that moved', (tester) async {
@@ -2303,7 +2236,6 @@ void _librariesGroupTheDevices() {
         ConsoleState(
           dir: '/tmp',
           addr: '127.0.0.1:8099',
-          libraries: 2,
           libraryRows: const [
             ServerLibrary(id: 'w', label: 'Work', entries: 3, bytes: 2097152),
             ServerLibrary(id: 'h'),
@@ -2342,13 +2274,36 @@ void _librariesGroupTheDevices() {
       expect(find.text('A new device'), findsNothing);
     });
 
+    testWidgets('unspent server codes have a line of their own (card 1199)', (
+      tester,
+    ) async {
+      var cancelled = 0;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: ConsoleView(
+              state: const ConsoleState(
+                dir: '/tmp',
+                addr: '127.0.0.1:8099',
+                invites: 2,
+              ),
+              onCancelUnused: () => cancelled++,
+            ),
+          ),
+        ),
+      );
+      expect(find.text('2 server codes not used yet'), findsOneWidget);
+      await tester.ensureVisible(find.text('Cancel unused codes'));
+      await tester.tap(find.text('Cancel unused codes'));
+      expect(cancelled, 1);
+    });
+
     testWidgets('one library: no heading, the list as before', (tester) async {
       await show(
         tester,
         ConsoleState(
           dir: '/tmp',
           addr: '127.0.0.1:8099',
-          libraries: 1,
           libraryRows: const [ServerLibrary(id: 'w', label: 'Work')],
           paired: const [
             PairedDevice(

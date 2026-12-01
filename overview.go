@@ -38,6 +38,8 @@ type overview struct {
 	Devices    []overviewDevice `json:"devices"`
 	// Each library, in the order it was made. Card 1197.
 	Libraries []overviewLibrary `json:"libraries"`
+	// One-time server codes that could still be spent. Card 1199.
+	Invites int64 `json:"invites"`
 }
 
 // One library, as the screens head a group of devices with it.
@@ -119,6 +121,11 @@ func collectOverview(app core.App) (overview, error) {
 	out.Accounts, out.Entries = stats.Accounts, stats.Entries
 	out.Blobs, out.Bytes = stats.Blobs, stats.EntryBytes
 	out.ComputedAt = stats.ComputedAt.UTC().Format(time.RFC3339)
+	// Read per request, as the device rows are: a code just issued or
+	// cancelled has to show at once.
+	if out.Invites, err = countInvites(app); err != nil {
+		return out, err
+	}
 
 	// Every device, including one that has never sent anything. That device
 	// is the interesting one: it is either brand new or it is not getting

@@ -8,7 +8,9 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"sort"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/pocketbase/pocketbase/core"
@@ -807,34 +809,14 @@ func accountCount(t *testing.T, app core.App) int {
 	return int(n)
 }
 
-func TestCreateAccountOnAnEmptyServerNeedsNoToken(t *testing.T) {
-	app := emptyTestApp(t)
-	rec := callCreateAccount(t, app, "")
-	if rec.Code != http.StatusOK {
-		t.Fatalf("status %d: %s", rec.Code, rec.Body)
-	}
-	var d Device
-	if err := json.Unmarshal(rec.Body.Bytes(), &d); err != nil {
-		t.Fatal(err)
-	}
-	account, _, err := accountForToken(app, d.Token)
-	if err != nil || account != d.AccountID {
-		t.Fatalf("token resolves to %q, %v; want %q", account, err, d.AccountID)
-	}
-	record, err := app.FindRecordById(collAccounts, account)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := record.GetString("label"); got != "" {
-		t.Fatalf("account label = %q, want empty", got)
-	}
-}
-
-func TestCreateAccountRefusesStrangersOnceAnAccountExists(t *testing.T) {
+// Card 1199: no bearer is a stranger, who needs a server code; a bearer that
+// does not resolve is a device the server does not know.
+func TestCreateAccountRefusesStrangers(t *testing.T) {
+	freshFailures(t)
 	app, _ := newTestApp(t)
-	for _, token := range []string{"", "garbage"} {
-		if rec := callCreateAccount(t, app, token); rec.Code != http.StatusUnauthorized {
-			t.Fatalf("token %q: status %d, want 401", token, rec.Code)
+	for token, want := range map[string]int{"": http.StatusForbidden, "garbage": http.StatusUnauthorized} {
+		if rec := callCreateAccount(t, app, token); rec.Code != want {
+			t.Fatalf("token %q: status %d, want %d", token, rec.Code, want)
 		}
 	}
 	if n := accountCount(t, app); n != 1 {
@@ -885,13 +867,24 @@ func TestCreateAccountRefusesARevokedToken(t *testing.T) {
 	}
 }
 
-func TestTwoStrangersOnAnEmptyServerMakeOneAccount(t *testing.T) {
+func TestOneCodeSpentTwiceAtOnceMakesOneLibrary(t *testing.T) {
+	freshFailures(t)
 	app := emptyTestApp(t)
-	if rec := callCreateAccount(t, app, ""); rec.Code != http.StatusOK {
-		t.Fatalf("first: status %d", rec.Code)
+	t.Setenv("SUMMAREADER_OPERATOR_TOKEN", "op")
+	code := issueInvite(t, app).Code
+	var wg sync.WaitGroup
+	codes := make([]int, 2)
+	for i := range codes {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			codes[i] = spend(t, app, fromLAN, `{"invite":"`+code+`"}`).Code
+		}()
 	}
-	if rec := callCreateAccount(t, app, ""); rec.Code != http.StatusUnauthorized {
-		t.Fatalf("second: status %d, want 401", rec.Code)
+	wg.Wait()
+	sort.Ints(codes)
+	if codes[0] != http.StatusOK || codes[1] != http.StatusForbidden {
+		t.Fatalf("answers were %v, want one 200 and one 403", codes)
 	}
 	if n := accountCount(t, app); n != 1 {
 		t.Fatalf("%d accounts, want 1", n)

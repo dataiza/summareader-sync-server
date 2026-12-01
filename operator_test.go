@@ -343,7 +343,7 @@ func TestOperatorActionsRefusePlainHTTPFromTheLAN(t *testing.T) {
 	if recorder.Code != http.StatusNotFound {
 		t.Errorf("relayed over plain HTTP: %d, want 404", recorder.Code)
 	}
-	for _, path := range []string{"/operator/remove", "/operator/enroll"} {
+	for _, path := range []string{"/operator/remove", "/operator/invites"} {
 		if got := callOperator(t, app, path, body, fromLAN, false); got != http.StatusNotFound {
 			t.Errorf("%s over plain HTTP from the LAN: %d, want 404", path, got)
 		}

@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' show AppExitResponse;
 
@@ -27,9 +26,6 @@ import 'service.dart';
 import 'service_cli.dart';
 import 'system_service.dart';
 import 'tray.dart';
-
-/// Where the pairing button goes.
-enum PairRoute { server, firstDeviceLocally, explainAdd }
 
 /// Where the window's own server answers operator routes, or null while it
 /// cannot: stopped, or without a certificate, over plain http, where those
@@ -70,27 +66,6 @@ Widget? wipeFooter({
   final api? => WipeSection(key: ObjectKey(api), api: api, done: done),
   null => null,
 };
-
-/// How many libraries the window believes there are. What the server reports
-/// wins, even at zero. Over plain HTTP it reports nothing, and then a paired
-/// device is proof enough of a library; without that, the last answer stands.
-int knownLibraries({int? reported, required int devices, required int last}) =>
-    reported ?? (devices > 0 && last < 1 ? 1 : last);
-
-/// Who answers the pairing button. A server that is up and speaks https is
-/// asked, because it knows whether a library exists, which the window's
-/// device count does not: a library whose devices were all removed is still
-/// one, and a second made beside it syncs nothing. With no server to ask, the
-/// last known library count decides between making one here and explaining.
-PairRoute pairRoute({
-  required bool running,
-  required String? fingerprint,
-  required int libraries,
-}) => running && fingerprint != null
-    ? PairRoute.server
-    : libraries > 0
-    ? PairRoute.explainAdd
-    : PairRoute.firstDeviceLocally;
 
 /// The console: everything that has to talk to a process, a socket or systemd,
 /// wrapped around the view that draws it.
@@ -220,10 +195,6 @@ class _ConsoleScreenState extends State<ConsoleScreen>
   /// answer, and whether the window has already offered to connect again.
   int _systemSilent = 0;
   bool _relinkOffered = false;
-
-  /// Every device row the server last reported, unused codes included; see
-  /// [_refresh]. Not the paired count the state shows.
-  int _deviceRows = 0;
 
   @override
   void initState() {
@@ -472,7 +443,6 @@ class _ConsoleScreenState extends State<ConsoleScreen>
     // which leaves the last list on screen rather than blanking it — the
     // devices did not stop existing because the server stopped.
     final overview = running ? await _server.overview() : null;
-    final libraries = running ? await _server.pairingState() : null;
     final devices = overview == null
         ? null
         : [
@@ -509,34 +479,25 @@ class _ConsoleScreenState extends State<ConsoleScreen>
       unawaited(_askForLink(from: link!.address));
     }
 
-    // Every row, an unused code included: it is still a row in a library, so
-    // it still proves the library exists. What is shown is `pairedCount`, so
-    // the last row count is kept apart from it rather than read back.
-    final deviceRows = devices != null
-        ? devices.length
-        : metrics != null
-        ? gauge(metrics, 'summareader_server_devices').round()
-        : _deviceRows;
     // Only a device the server has heard from is paired. Without a live list
     // the rows are all there is to show.
     final pairedCount = devices != null
         ? devices.where((d) => d.paired).length
-        : deviceRows;
+        : metrics != null
+        ? gauge(metrics, 'summareader_server_devices').round()
+        : _state.devices;
 
     setState(() {
       _lan = lan;
-      _deviceRows = deviceRows;
       _state = ConsoleState(
         dir: _dir,
         addr: _server.link?.authority ?? _server.addr,
         running: running,
         managed: _server.managed,
         system: _server.system,
-        libraries: knownLibraries(
-          reported: libraries,
-          devices: deviceRows,
-          last: _state.libraries,
-        ),
+        invites: overview == null
+            ? _state.invites
+            : (overview['invites'] as num?)?.toInt() ?? 0,
         // The list is live and the metric up to a minute old, so the list wins.
         devices: pairedCount,
         entries: metrics != null
@@ -1284,82 +1245,22 @@ class _ConsoleScreenState extends State<ConsoleScreen>
     await _refresh();
   }
 
+  /// A one-time server code, drawn with the address the person picks. Card
+  /// 1199.
+  ///
+  /// The window's own server is drawn from where it binds, as every code of
+  /// its own has been. A system service's is drawn from where the service
+  /// binds rather than from the loopback address the window asked it on,
+  /// which no phone can reach; its own settings say where that is.
   Future<void> _pair() async {
-    if (_server.system) return _pairOnServer();
-    switch (pairRoute(
-      running: await _server.running,
-      fingerprint: _server.fingerprint,
-      libraries: _state.libraries,
-    )) {
-      case PairRoute.server:
-        return _pairOnServer();
-      case PairRoute.explainAdd:
-        // A code rather than a curl line to copy. It carries no key — the
-        // server has never held one — so the dialog says which case it is for.
-        final device = await _server.enrol('A new device');
-        if (!mounted) return;
-        if (device == null) {
-          await showAddDevice(
-            context,
-            _state.devices,
-            _server.addr,
-            _lan,
-            secure: _server.fingerprint != null,
-          );
-          return;
-        }
-        await showDeviceCode(
-          context,
-          device,
-          _server.addr,
-          _lan,
-          fingerprint: _server.fingerprint,
-        );
-        await _refresh();
-        return;
-      case PairRoute.firstDeviceLocally:
-        break;
-    }
-    try {
-      final device = await runFirstDevice(_server);
-      if (!mounted) return;
-      await showFirstDeviceToken(
-        context,
-        device,
-        _server.addr,
-        _lan,
-        fingerprint: _server.fingerprint,
-      );
-    } on Object catch (error) {
-      _fail(error);
-    }
-    await _refresh();
-  }
-
-  /// A code the server draws, as its web page asks for one: it makes
-  /// the library when there is none yet.
-  Future<void> _pairOnServer() async {
-    final (status, body) = await _server.pairing();
+    final (status, body) = await _server.invite();
     if (!mounted) return;
-    String? token;
-    try {
-      if (body?['payload'] case final String payload) {
-        token = switch (jsonDecode(payload)) {
-          {'device_token': final String token} => token,
-          _ => null,
-        };
-      }
-    } on FormatException {
-      // Said below, as a code that could not be read.
-    }
-    if (body == null || token == null) {
+    final code = body?['code'];
+    final expires = DateTime.tryParse(body?['expires_at'] as String? ?? '');
+    if (status != 200 || code is! String || expires == null) {
       _fail(body?['error'] ?? 'The server said $status.');
       return;
     }
-    // The window's own server is drawn from where it binds, as every code of
-    // its own has been. A system service's is drawn from where the service
-    // binds rather than from the loopback address the window asked it on,
-    // which no phone can reach; its own settings say where that is.
     var addr = _server.addr;
     var lan = _lan;
     var fingerprint = _server.fingerprint;
@@ -1373,17 +1274,17 @@ class _ConsoleScreenState extends State<ConsoleScreen>
                   ?.value
               as String? ??
           '0.0.0.0:${Uri.parse(link.address).port}';
-      final code = systemCodeHosts(bind, _lan);
-      addr = code.addr;
-      lan = code.lan;
+      final hosts = systemCodeHosts(bind, _lan);
+      addr = hosts.addr;
+      lan = hosts.lan;
       fingerprint = link.fingerprint.isEmpty ? null : link.fingerprint;
     }
-    final device = FirstDevice(accountId: '', deviceId: '', token: token);
-    await (body['first'] == true ? showFirstDeviceToken : showDeviceCode)(
+    await showInvite(
       context,
-      device,
-      addr,
-      lan,
+      code: code,
+      expires: expires,
+      addr: addr,
+      lan: lan,
       fingerprint: fingerprint,
     );
     await _refresh();
@@ -1421,7 +1322,8 @@ class _ConsoleScreenState extends State<ConsoleScreen>
   bool _cancelling = false;
 
   /// Forgets every code that was shown and never used, one by one through the
-  /// route a single Forget uses. A failure is reported on the error line, once.
+  /// route a single Forget uses, and then every unspent server code. A failure
+  /// is reported on the error line, once.
   ///
   /// The list is asked for afresh rather than taken from the screen, which can
   /// be half a minute old: a removal cannot be undone, and a phone that used
@@ -1442,6 +1344,8 @@ class _ConsoleScreenState extends State<ConsoleScreen>
           final error = await _server.remove(device.id);
           failed ??= error;
         }
+        final error = await _server.cancelInvites();
+        failed ??= error;
       }
     } finally {
       _cancelling = false;

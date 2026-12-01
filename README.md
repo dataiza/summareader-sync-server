@@ -145,7 +145,11 @@ Building the console needs Flutter — see [BUILD.md](BUILD.md).
 
 ### First device, and every one after it
 
-**These are two different operations.** Once, from a shell:
+**These are two different operations.** A library's first device spends a
+one-time server code: press *Add this server to a device* in the desktop
+window or on the server's web page and scan the code, or paste it, in
+SummaReader on that device. The code works once, for 15 minutes, and carries
+no token and no key. On a server with no screens, from a shell:
 
 ```sh
 ./summareader-sync first-device "My library" "Desktop" --dir=./pb_data
@@ -225,7 +229,7 @@ the device.
 
 It starts, stops and watches the server as a child process, shows device counts
 and the device list, edits the bind address, can install the systemd user unit,
-and draws a QR code for the first device. Full walkthrough:
+and draws a one-time code that adds this server to a device. Full walkthrough:
 [RUNNING.md](RUNNING.md#the-desktop-console).
 
 ### Docker

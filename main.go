@@ -202,6 +202,7 @@ func main() {
 		// Here and not at bootstrap, for the same reason: `first-device` has
 		// no pictures to move and no day to sweep in.
 		startBlobUpkeep(e.App)
+		startInviteSweep(e.App)
 
 		return e.Next()
 	})
@@ -454,7 +455,6 @@ func registerRoutes(e *core.ServeEvent) error {
 	e.Router.POST("/operator/revoke", handleOperatorRevoke)
 	e.Router.POST("/operator/resume", handleOperatorResume)
 	e.Router.POST("/operator/remove", handleOperatorRemove)
-	e.Router.POST("/operator/enroll", handleOperatorEnroll)
 	e.Router.POST("/operator/wipe", handleOperatorWipe)
 	e.Router.GET("/operator/wipe", handleOperatorWipeProgress)
 
@@ -468,10 +468,12 @@ func registerRoutes(e *core.ServeEvent) error {
 	}
 	// The page's old address.
 	e.Router.GET("/pair", handlePairRedirect)
-	// Which button to show, and the fingerprint to compare with the log.
+	// The fingerprint to compare with the log, and the idle limit.
 	e.Router.GET("/operator/pairing", handlePairingState)
-	// The code itself: the first library, or a token into the one there is.
-	e.Router.POST("/operator/pairing", handlePairingCode)
+	// A one-time code a device spends on /accounts to make its library, and
+	// every unspent one cancelled. Card 1199; see invites.go.
+	e.Router.POST("/operator/invites", handleIssueInvite)
+	e.Router.DELETE("/operator/invites", handleCancelInvites)
 	// Every device, for the page's list; its buttons use the routes above.
 	e.Router.GET("/operator/devices", handleOperatorDevices)
 	// Each setting with the layer that decided it, and the safe ones writable.
@@ -1170,27 +1172,38 @@ type createAccountRequest struct {
 	// The app's name for the library, which the operator's screens head its
 	// devices with. Optional; card 1197.
 	Library string `json:"library"`
+	// A one-time server code, for a device with no token yet. Card 1199.
+	Invite string `json:"invite"`
 }
 
 // handleCreateAccount makes a new account (a space) and its first device.
 //
-// The rule is "no account yet, or any device token of this server": it stops
-// strangers filling the disk with accounts, and still lets an invited person
-// make a space of their own. The account label is the library's name when
+// The rule is "a one-time server code, or any device token of this server":
+// it stops strangers filling the disk with accounts, and still lets an
+// invited person make a space of their own. It used to be "no account yet",
+// which gave an empty server to whoever asked first. Card 1199.
+//
+// Without a bearer every refusal is the same 403, so it says nothing about
+// whether the server is empty or the code ever existed, and failures are
+// counted per address before the code is looked at. The account label is the library's name when
 // the app sends one, so the operator can tell the libraries apart; what the
 // library holds stays encrypted, and the name is never logged.
 func handleCreateAccount(e *core.RequestEvent) error {
 	if operatorWipeNow().Running {
 		return wipeInProgress(e)
 	}
-	callerAccount := ""
-	if e.Request.Header.Get("Authorization") != "" {
+	stranger := e.Request.Header.Get("Authorization") == ""
+	if stranger && inviteFailures.spent(e.RealIP()) {
+		return e.JSON(http.StatusTooManyRequests, map[string]string{
+			"error": "too many wrong codes from this address — try again in ten minutes",
+		})
+	}
+	if !stranger {
 		account, _, err := authenticate(e)
 		if err != nil {
 			return authFailed(e, err)
 		}
-		callerAccount = account
-		if !enrolLimit.allow(callerAccount) {
+		if !enrolLimit.allow(account) {
 			return e.JSON(http.StatusTooManyRequests, rateLimitError)
 		}
 	}
@@ -1208,9 +1221,16 @@ func handleCreateAccount(e *core.RequestEvent) error {
 		label = "A new device"
 	}
 
-	device, err := createAccountFor(e.App, callerAccount, library, label)
-	if errors.Is(err, ErrNoAccount) {
-		return authFailed(e, err)
+	var device *Device
+	var err error
+	if stranger {
+		device, err = spendInvite(e.App, body.Invite, library, label)
+		if errors.Is(err, errNoInvite) {
+			inviteFailures.allow(e.RealIP())
+			return e.JSON(http.StatusForbidden, codeRequired)
+		}
+	} else {
+		device, err = createAccount(e.App, library, label)
 	}
 	if err != nil {
 		return e.JSON(http.StatusInternalServerError, map[string]string{
@@ -1395,78 +1415,6 @@ func handleOperatorResume(e *core.RequestEvent) error {
 
 func handleOperatorRemove(e *core.RequestEvent) error {
 	return operatorOnDevice(e, "could not remove that device", removeDevice)
-}
-
-type operatorEnrollRequest struct {
-	Account string `json:"account"`
-	Label   string `json:"label"`
-}
-
-// Issues a token, on the operator's credential rather than a device's.
-//
-// This was left out on the reasoning that a token minted here is useless
-// because the server has never held the key — which is true of a device that
-// has never held it either, and false of one that has. A device re-joining a
-// library it already holds the key for needs exactly this and nothing else:
-// somewhere to sync and something to authenticate with. The app has always
-// accepted a code carrying those two and no key.
-//
-// So it exists, and the window that shows the code says plainly which of the
-// two cases it is for. A device that has never seen this library still needs
-// a code from an app that has.
-func handleOperatorEnroll(e *core.RequestEvent) error {
-	if ok, err := operatorOK(e); !ok {
-		return err
-	}
-	if operatorWipeNow().Running {
-		return wipeInProgress(e)
-	}
-
-	var body operatorEnrollRequest
-	_ = e.BindBody(&body)
-	if body.Label == "" {
-		body.Label = "A new device"
-	}
-
-	account := strings.TrimSpace(body.Account)
-	if account == "" {
-		// The ordinary case: one library on the machine, and naming it would
-		// be a thing to look up before pressing a button.
-		accounts := []*core.Record{}
-		if err := e.App.RecordQuery(collAccounts).Limit(2).All(&accounts); err != nil {
-			return e.JSON(http.StatusInternalServerError, map[string]string{
-				"error": "unavailable",
-			})
-		}
-		if len(accounts) == 0 {
-			return e.JSON(http.StatusNotFound, map[string]string{
-				"error": "there is no library on this server yet",
-			})
-		}
-		if len(accounts) > 1 {
-			return e.JSON(http.StatusConflict, map[string]string{
-				"error": "more than one library here — say which",
-			})
-		}
-		account = accounts[0].Id
-	}
-
-	label, err := freeLabel(e.App, account, body.Label)
-	if err != nil {
-		return e.JSON(http.StatusInternalServerError, map[string]string{
-			"error": "could not enrol",
-		})
-	}
-	// Not rate-limited — the operator owns the machine — but told to the
-	// devices all the same: a device they did not expect is news whoever
-	// added it. Card 715.
-	device, err := enrollAndTell(e.App, account, label, eventEnrolled, "operator")
-	if err != nil {
-		return e.JSON(http.StatusInternalServerError, map[string]string{
-			"error": "could not enrol",
-		})
-	}
-	return e.JSON(http.StatusOK, device)
 }
 
 func handleListDevices(e *core.RequestEvent) error {

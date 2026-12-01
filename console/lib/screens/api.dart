@@ -82,26 +82,6 @@ class ServerLibrary {
   final int bytes;
 }
 
-/// What `first-device --json` prints: an account, a device, and the one token
-/// that device will ever be shown.
-class FirstDevice {
-  const FirstDevice({
-    required this.accountId,
-    required this.deviceId,
-    required this.token,
-  });
-
-  factory FirstDevice.fromJson(Map<String, dynamic> json) => FirstDevice(
-    accountId: json['account_id'] as String? ?? '',
-    deviceId: json['device_id'] as String? ?? '',
-    token: json['token'] as String? ?? '',
-  );
-
-  final String accountId;
-  final String deviceId;
-  final String token;
-}
-
 /// One line of `GET /operator/config`. A token's [value] is always null and
 /// [set] says whether there is one.
 class SettingRow {
@@ -205,13 +185,15 @@ class ServerApi {
   Future<String?> remove(String device) =>
       _operate('/operator/remove', {'device': device});
 
-  /// Enrols another device and hands back its token.
-  Future<FirstDevice?> enrol(String label) async {
-    final (status, body) = await send('POST', '/operator/enroll', {
-      'label': label,
-    });
-    return status == 200 && body != null ? FirstDevice.fromJson(body) : null;
-  }
+  /// A one-time server code for *Add this server to a device*: `code`,
+  /// `expires_at`, and the server's own `payload` for it. Card 1199.
+  Future<(int, Map<String, dynamic>?)> invite() =>
+      send('POST', '/operator/invites');
+
+  /// Cancels every server code not spent yet: the server codes' half of
+  /// *Cancel unused codes*.
+  Future<String?> cancelInvites() =>
+      _operate('/operator/invites', const {}, method: 'DELETE');
 
   /// The server's settings and which layer decided each, or null when it
   /// cannot be read. [onUnauthorized] is for a caller that is not the one the
@@ -241,8 +223,12 @@ class ServerApi {
     return ('the server refused that ($status)', null);
   }
 
-  Future<String?> _operate(String path, Map<String, String> body) async {
-    final (status, json) = await send('POST', path, body);
+  Future<String?> _operate(
+    String path,
+    Map<String, String> body, {
+    String method = 'POST',
+  }) async {
+    final (status, json) = await send(method, path, body);
     if (status == 200) return null;
     if (status == 0) return 'could not reach the server';
     final message = json?['error'];

@@ -32,7 +32,7 @@ class ConsoleState {
     this.managed = false,
     this.system = false,
     this.devices = 0,
-    this.libraries = 0,
+    this.invites = 0,
     this.entries = 0,
     this.bytes = 0,
     this.statsAt,
@@ -117,9 +117,8 @@ class ConsoleState {
 
   final int devices;
 
-  /// How many libraries the server holds, which and not [devices] decides
-  /// whether pairing makes the first device or adds one.
-  final int libraries;
+  /// One-time server codes issued and not spent yet. Card 1199.
+  final int invites;
   final int entries;
   final int bytes;
 
@@ -224,7 +223,7 @@ class ConsoleState {
     managed: managed,
     system: system,
     devices: devices,
-    libraries: libraries,
+    invites: invites,
     entries: entries,
     bytes: bytes,
     statsAt: statsAt,
@@ -795,6 +794,8 @@ class _ConsoleViewState extends State<ConsoleView> {
 
   Widget _status() {
     final missing = state.serverBinary == null;
+    // The web page is served by the server, so it is never stopped.
+    final stopped = state.desktop && !state.running;
     return _section(
       'Status',
       'Whether the server is up, where it is, and who is running it.',
@@ -879,14 +880,23 @@ class _ConsoleViewState extends State<ConsoleView> {
                   height: 40,
                   onTap: state.running ? widget.onDashboard : null,
                 ),
+              // The window's own server issues the code, so there is none to
+              // be had while it is stopped. Card 1199.
               PillButton(
-                label: pairButtonText(state.libraries),
+                label: addButtonText,
                 icon: Icons.qr_code_2,
                 height: 40,
-                onTap: widget.onPair,
+                onTap: stopped ? null : widget.onPair,
               ),
             ],
           ),
+          if (stopped) ...[
+            const SizedBox(height: 8),
+            Text(
+              'Start the server to add a device.',
+              style: Ar.bodyStyle(12.5, color: Ar.dim(0.6)),
+            ),
+          ],
         ],
       ),
     );
@@ -949,7 +959,15 @@ class _ConsoleViewState extends State<ConsoleView> {
             ),
             ...group(on(library)),
           ],
-        if (state.paired.any((d) => d.unused) && widget.onCancelUnused != null)
+        // Counted apart from the device tokens, which belong to a library:
+        // a server code belongs to none until it is spent. Card 1199.
+        if (state.invites > 0)
+          Text(
+            '${plural(state.invites, 'server code')} not used yet',
+            style: dim,
+          ),
+        if ((state.invites > 0 || state.paired.any((d) => d.unused)) &&
+            widget.onCancelUnused != null)
           PillButton(
             label: 'Cancel unused codes',
             onTap: widget.onCancelUnused,

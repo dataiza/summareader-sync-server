@@ -39,6 +39,9 @@ func ensureSchema(app core.App) error {
 	if err := ensureEvents(app); err != nil {
 		return err
 	}
+	if err := ensureInvites(app); err != nil {
+		return err
+	}
 	if err := ensureInstanceId(app); err != nil {
 		return err
 	}

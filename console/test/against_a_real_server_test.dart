@@ -1,6 +1,8 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/io_client.dart';
 import 'package:summareader_sync_console/src/server.dart';
 import 'package:summareader_sync_console/src/service.dart';
 
@@ -71,22 +73,32 @@ void main() {
     expect(metrics, isNotNull, reason: '/metrics refused the minted token');
     expect(gauge(metrics!, 'summareader_server_devices'), 0);
 
-    // Creating the first device stops the server and puts it back, because
-    // that command writes into the database the server has open.
-    final device = await runFirstDevice(server);
-    expect(device.token, isNotEmpty);
-    expect(device.accountId, isNotEmpty);
+    // The first library comes from a server code, spent as a device spends
+    // it: no bearer, and the code. Card 1199.
+    final (_, issued) = await server.invite();
+    expect(issued?['code'], isA<String>());
+    final client = IOClient(pinnedClient(server.fingerprint));
+    addTearDown(client.close);
+    final spent = await client.post(
+      Uri.parse('https://127.0.0.1:8123/accounts'),
+      headers: {'Content-Type': 'application/json'},
+      body: jsonEncode({'invite': issued!['code'], 'label': 'Phone'}),
+    );
+    expect(spent.statusCode, 200, reason: spent.body);
+    final device = jsonDecode(spent.body) as Map<String, dynamic>;
+    final deviceId = device['device_id'] as String;
+    expect(device['token'], isNotEmpty);
 
     final after = await _eventually(server.overview);
     expect(after!['devices'], hasLength(1));
     expect(
       (after['devices'] as List<dynamic>).first,
-      containsPair('account', device.accountId),
+      containsPair('account', device['account_id']),
     );
 
     // 716: the operator controls answer the operator token, and the metrics
     // token — the one a scraper may be given — is refused them.
-    expect(await server.rename(device.deviceId, 'Renamed'), isNull);
+    expect(await server.rename(deviceId, 'Renamed'), isNull);
     final scraper = SyncServer(
       exe: exe,
       dir: dir.path,
@@ -97,7 +109,7 @@ void main() {
       addr: '127.0.0.1:8123',
       managedBy: () => false,
     );
-    expect(await scraper.rename(device.deviceId, 'Hijacked'), isNotNull);
+    expect(await scraper.rename(deviceId, 'Hijacked'), isNotNull);
   }, timeout: const Timeout(Duration(minutes: 2)));
 }
 

@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
@@ -62,7 +61,7 @@ class _WebConsoleState extends State<WebConsole> with WidgetsBindingObserver {
   String? _loginError;
 
   String? _fingerprint;
-  int _libraries = 0;
+  int _invites = 0;
   List<PairedDevice> _paired = const [];
   List<ServerLibrary> _libraryRows = const [];
   int _entries = 0;
@@ -149,7 +148,6 @@ class _WebConsoleState extends State<WebConsole> with WidgetsBindingObserver {
       _resuming = false;
       _session = session;
       _fingerprint = body['fingerprint'] as String?;
-      _libraries = (body['libraries'] as num?)?.toInt() ?? 0;
       _api = ServerApi(
         widget.client,
         widget.base,
@@ -194,7 +192,7 @@ class _WebConsoleState extends State<WebConsole> with WidgetsBindingObserver {
     _poll.stop();
     _idleCheck?.cancel();
     // A dialog left open would outlive the sign-in, and the pairing one shows
-    // a live token.
+    // a live server code.
     Navigator.of(context).popUntil((route) => route.isFirst);
     setState(() {
       _session = null;
@@ -209,9 +207,6 @@ class _WebConsoleState extends State<WebConsole> with WidgetsBindingObserver {
     final api = _api;
     if (api == null) return;
     final (status, body) = await api.send('GET', '/operator/devices');
-    // The label depends on it and a library can appear or empty out from
-    // another device; kept as it was when the answer is not one.
-    final count = (await api.getJson('/operator/pairing'))?['libraries'];
     // Signed out while it was asked, by this answer's own 401 or otherwise.
     if (!mounted || _api != api) return;
     if (status != 200 || body == null) {
@@ -224,7 +219,7 @@ class _WebConsoleState extends State<WebConsole> with WidgetsBindingObserver {
     }
     setState(() {
       _refreshError = null;
-      if (count is num) _libraries = count.toInt();
+      _invites = (body['invites'] as num?)?.toInt() ?? 0;
       _paired = [
         for (final device in body['devices'] as List? ?? const [])
           if (device is Map<String, dynamic>) PairedDevice.fromJson(device),
@@ -240,7 +235,8 @@ class _WebConsoleState extends State<WebConsole> with WidgetsBindingObserver {
   bool _cancelling = false;
 
   /// Forgets every code that was shown and never used, one by one through the
-  /// route a single Forget uses; a failure is shown once, on the error line.
+  /// route a single Forget uses, and then every unspent server code; a failure
+  /// is shown once, on the error line.
   ///
   /// The list is asked for afresh rather than taken from the screen, which can
   /// be seconds old: a removal cannot be undone, and a phone that used its code
@@ -264,6 +260,8 @@ class _WebConsoleState extends State<WebConsole> with WidgetsBindingObserver {
           final error = await api.remove(row.id);
           failed ??= error;
         }
+        final error = await api.cancelInvites();
+        failed ??= error;
       }
     } finally {
       _cancelling = false;
@@ -273,20 +271,22 @@ class _WebConsoleState extends State<WebConsole> with WidgetsBindingObserver {
     if (failed != null && mounted) setState(() => _actionError = failed);
   }
 
-  /// The server makes the library or the token, and the code with it; the
-  /// page has no name field, so every device starts as "A new device" and is
-  /// renamed from its row.
+  /// A one-time server code, drawn as the server sent it: the address in it is
+  /// the one this page was reached on. Card 1199.
   Future<void> _pair() async {
     final api = _api;
     if (api == null) return;
     setState(() => _actionError = null);
-    final (status, body) = await api.send('POST', '/operator/pairing', {
-      'label': 'A new device',
-    });
+    final (status, body) = await api.invite();
     // A 401 logs out; its body must not outlive the session as an error.
     if (!mounted || _api != api) return;
-    final token = status == 200 ? _deviceToken(body?['payload']) : null;
-    if (body == null || token == null) {
+    final code = body?['code'];
+    final payload = body?['payload'];
+    final expires = DateTime.tryParse(body?['expires_at'] as String? ?? '');
+    if (status != 200 ||
+        code is! String ||
+        payload is! String ||
+        expires == null) {
       final error = body?['error'];
       setState(
         () => _actionError = error is String && error.isNotEmpty
@@ -298,27 +298,13 @@ class _WebConsoleState extends State<WebConsole> with WidgetsBindingObserver {
       return;
     }
     unawaited(_refresh());
-    await showServerCode(
+    await showInvite(
       context,
-      server: body['server'] as String? ?? '',
-      token: token,
-      fingerprint: body['fingerprint'] as String?,
-      first: body['first'] == true,
+      code: code,
+      expires: expires,
+      payload: payload,
+      fingerprint: body?['fingerprint'] as String?,
     );
-  }
-
-  /// The token inside the code the server drew, which the dialog shows on its
-  /// own for typing in by hand.
-  static String? _deviceToken(Object? payload) {
-    if (payload is! String) return null;
-    try {
-      return switch (jsonDecode(payload)) {
-        {'device_token': final String token} => token,
-        _ => null,
-      };
-    } on FormatException {
-      return null;
-    }
   }
 
   void _submit() {
@@ -355,7 +341,7 @@ class _WebConsoleState extends State<WebConsole> with WidgetsBindingObserver {
           running: true,
           fingerprint: _fingerprint,
           devices: _paired.where((d) => d.paired).length,
-          libraries: _libraries,
+          invites: _invites,
           entries: _entries,
           bytes: _bytes,
           statsAt: _statsAt,

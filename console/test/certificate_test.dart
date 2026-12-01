@@ -177,7 +177,7 @@ void main() {
       expect(await server.overview(), isNull);
       expect(await server.healthy(), isFalse);
       expect(await server.rename('d', 'x'), 'could not reach the server');
-      expect((await server.pairing()).$1, 0);
+      expect((await server.invite()).$1, 0);
       expect(requests, 0);
     });
   });
@@ -185,17 +185,17 @@ void main() {
   test('the code carries the fingerprint, and the address is https', () {
     final decoded =
         jsonDecode(
-              pairingPayload(
+              invitePayload(
                 'https://10.10.20.1:8099',
-                'a-token',
+                'ABCDEFGH',
                 fingerprint: _fixtureFingerprint,
               ),
             )
             as Map<String, dynamic>;
     expect(decoded['server'], 'https://10.10.20.1:8099');
     expect(decoded['server_fingerprint'], _fixtureFingerprint);
-    // Still version 2: an app that does not know the field fails closed on
-    // the certificate by itself.
-    expect(decoded['version'], 2);
+    // Version 3 since card 1199: a code, not a token, which an app that
+    // cannot spend one refuses rather than misreads.
+    expect(decoded['version'], 3);
   });
 }

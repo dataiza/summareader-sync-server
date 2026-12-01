@@ -197,6 +197,20 @@ func newRateLimit(max int, window time.Duration) *rateLimit {
 	return &rateLimit{max: max, window: window, seen: map[string][]time.Time{}, now: time.Now}
 }
 
+// spent says whether key has used up its allowance, without counting this
+// question as one more: the server codes count only failures.
+func (r *rateLimit) spent(key string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	n := 0
+	for _, at := range r.seen[key] {
+		if r.now().Sub(at) < r.window {
+			n++
+		}
+	}
+	return n >= r.max
+}
+
 func (r *rateLimit) allow(key string) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()

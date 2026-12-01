@@ -1,8 +1,6 @@
 package main
 
 import (
-	"encoding/json"
-	"errors"
 	"fmt"
 	"net/http"
 	"os"
@@ -15,9 +13,9 @@ import (
 )
 
 // The operator routes behind the web page (webpage.go), for a server with no
-// desktop console beside it: pairing draws the same code the console draws
-// (console/lib/src/pairing.dart is the contract), and the device list and the
-// wipe act on the whole server. All of them want the operator token and answer
+// desktop console beside it: the server code is drawn as the console draws it
+// (console/lib/screens/pairing.dart is the contract), and the device list and
+// the wipe act on the whole server. All of them want the operator token and answer
 // as if absent when no token is set.
 
 // Nothing on the page or behind it may come from anywhere else, or sit in a
@@ -27,7 +25,8 @@ func noStore(e *core.RequestEvent) {
 }
 
 // Under --insecure-http the operator token would cross the LAN in clear, so
-// these routes answer as if absent unless the request came over TLS.
+// these routes answer as if absent unless the request came over TLS, from this
+// machine too: the page is a browser's, and a browser here is no different.
 func plainHTTP(e *core.RequestEvent) bool { return e.Request.TLS == nil }
 
 // An hour: long enough to pair a few devices with reloads in between, short
@@ -41,8 +40,9 @@ func pairIdleMinutes() int {
 	return defaultPairIdle
 }
 
-// The page's first question after the password: which button to show, and the
-// fingerprint to compare with the server log before trusting anything.
+// The page's first question after the password: the fingerprint to compare
+// with the server log before trusting anything, and how long it may sit idle.
+// `libraries` is kept for scripts that read it; nothing on the page does now.
 func handlePairingState(e *core.RequestEvent) error {
 	noStore(e)
 	if plainHTTP(e) {
@@ -77,93 +77,6 @@ func pairingFingerprint(e *core.RequestEvent) (string, error) {
 	return fingerprint, err
 }
 
-type pairingResponse struct {
-	First       bool   `json:"first"`
-	Server      string `json:"server"`
-	Payload     string `json:"payload"`
-	QRSVG       string `json:"qr_svg"`
-	Fingerprint string `json:"fingerprint,omitempty"`
-}
-
-var errSeveralLibraries = errors.New("several libraries")
-
-// One route for both buttons, where the spec named two (first-device and
-// enroll): no library → make it, one → a token into it, more → refuse, so a
-// second library can never be made from here.
-func handlePairingCode(e *core.RequestEvent) error {
-	noStore(e)
-	if plainHTTP(e) {
-		return e.NotFoundError("", nil)
-	}
-	if ok, err := operatorOK(e); !ok {
-		return err
-	}
-	if operatorWipeNow().Running {
-		return wipeInProgress(e)
-	}
-
-	var body struct {
-		Label string `json:"label"`
-	}
-	_ = e.BindBody(&body)
-	label := strings.TrimSpace(body.Label)
-	if label == "" {
-		label = "A new device"
-	}
-
-	var device *Device
-	first := false
-	// Count and create in one transaction, so two browsers pressing *Create
-	// first device* at once make one library and enrol into it, not two.
-	err := e.App.RunInTransaction(func(tx core.App) error {
-		accounts := []*core.Record{}
-		if err := tx.RecordQuery(collAccounts).Limit(2).All(&accounts); err != nil {
-			return err
-		}
-		var err error
-		switch len(accounts) {
-		case 0:
-			first = true
-			device, err = createAccount(tx, "My library", label)
-		case 1:
-			var free string
-			if free, err = freeLabel(tx, accounts[0].Id, label); err == nil {
-				// Told to the devices, as handleOperatorEnroll does. Card 715.
-				device, err = enrollAndTell(tx, accounts[0].Id, free, eventEnrolled, "operator")
-			}
-		default:
-			err = errSeveralLibraries
-		}
-		return err
-	})
-	if errors.Is(err, errSeveralLibraries) {
-		return e.JSON(http.StatusConflict, map[string]string{
-			"error": "more than one library here — use the console",
-		})
-	}
-	if err != nil {
-		return e.JSON(http.StatusInternalServerError, map[string]string{"error": "could not pair"})
-	}
-
-	fingerprint, err := pairingFingerprint(e)
-	if err != nil {
-		return e.JSON(http.StatusInternalServerError, map[string]string{"error": "unavailable"})
-	}
-	server := pairingServerURL(e)
-	payload := pairingPayload(server, device.Token, fingerprint)
-	svg, err := qrSVG(payload)
-	if err != nil {
-		return e.JSON(http.StatusInternalServerError, map[string]string{"error": "could not draw the code"})
-	}
-	return e.JSON(http.StatusOK, pairingResponse{
-		First:       first,
-		Server:      server,
-		Payload:     payload,
-		QRSVG:       svg,
-		Fingerprint: fingerprint,
-	})
-}
-
 // The address the code carries. --public-url as given, less a trailing slash
 // because the app appends paths; else the address this request came in on,
 // which behind a LoadBalancer is the one the browser — and so the phone —
@@ -173,18 +86,6 @@ func pairingServerURL(e *core.RequestEvent) string {
 		return strings.TrimRight(publicURL, "/")
 	}
 	return "https://" + e.Request.Host
-}
-
-// The console's payload, field for field and in its order: a renamed field is
-// a phone that refuses to scan. See console/lib/src/pairing.dart.
-func pairingPayload(server, token, fingerprint string) string {
-	out, _ := json.Marshal(struct {
-		Version     int    `json:"version"`
-		Server      string `json:"server"`
-		DeviceToken string `json:"device_token"`
-		Fingerprint string `json:"server_fingerprint,omitempty"`
-	}{2, server, token, fingerprint})
-	return string(out)
 }
 
 // go-qrcode draws PNGs only. One rect per dark module on a white ground;
@@ -264,9 +165,9 @@ func operatorWipeNow() wipeProgress {
 // handleOperatorWipe empties the whole server, from the page.
 //
 // Every library goes, and then every account with its devices, join codes,
-// history and receipt, so the server is as it was when new: the first app to
-// press Sync now with only the address provisions "My devices" again, and a
-// token from before is refused, which the apps read as unpaired. Each device
+// history, receipt and unspent server codes, so the server is as it was when
+// new: the next library comes from a new server code, and a token from before
+// is refused, which the apps read as unpaired. Each device
 // keeps its own library and is connected again afterwards. Only the server's
 // instance id stays, so that a device that pinned it still finds the same
 // server. This is not the wipe a device asks for, which keeps the account.
@@ -382,7 +283,9 @@ func runOperatorWipe(app core.App, ids []string) {
 // be run again.
 func removeAllAccounts(app core.App) error {
 	err := app.RunInTransaction(func(tx core.App) error {
-		for _, table := range []string{collDevices, collEvents, collAccounts, collEntries, collBlobs} {
+		// The unspent server codes too: after this the server is empty, and
+		// the next library comes from a new code. Card 1199.
+		for _, table := range []string{collDevices, collEvents, collAccounts, collEntries, collBlobs, collInvites} {
 			if _, err := tx.DB().Delete(table, dbx.NewExp("1=1")).Execute(); err != nil {
 				return err
 			}

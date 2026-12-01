@@ -26,8 +26,31 @@ Building any of them is [BUILD.md](BUILD.md).
 **These are two different operations**, and confusing them is the one way to
 end up with a server that answers perfectly and syncs nothing.
 
-**The first device** is created from the server, because until one device has a
-token there is nobody to authorise the request:
+**A library's first device** spends a one-time server code. Press **Add this
+server to a device** in the desktop window or on the [web page](#the-web-page):
+it shows a code as a QR and as text (`ABCD-EFGH`), good once for 15 minutes.
+Scan it, or paste it, in SummaReader on the device whose library should sync
+here; the app spends it on `POST /accounts` with `{"invite": …, "library":
+…, "label": …}`, which makes the library under the app's name for it and
+pairs that device in the same step. The code carries the server's address,
+its certificate fingerprint and itself —
+`{"version":3,"server":…,"invite":…,"server_fingerprint":…}` — and never a
+token, a key or the page's password. Each code makes one library; several
+devices may each spend their own. Issuing another does not cancel the ones
+before it, and *Cancel unused codes* cancels them all. Only SummaReader
+versions that spend server codes can start syncing with this server.
+
+Without a code, or with a wrong, used or expired one, `POST /accounts` with no
+token answers 403 `{"error":"code_required"}`, the same on an empty server as
+on a full one. Ten failed codes from one address in ten minutes are answered
+429 until the ten minutes pass. Behind a reverse proxy without trusted proxy
+headers (see [Administration](#administration)) the address is the proxy's,
+so wrong codes from anyone lock everybody out for those ten minutes. A device
+that already syncs with this server makes further libraries with `POST
+/accounts` on its own token, no code needed.
+
+On a server with no screens, `first-device` still makes a library and its
+first device straight in the database:
 
 ```sh
 ./summareader-sync first-device "My library" "Desktop" --dir=./pb_data
@@ -68,7 +91,7 @@ server shows the name on the operator's screens and does nothing else with it.
 
 Running `first-device` a second time does not add a device. It creates a
 second, unrelated library on the same server, with its own account and its own
-token, sharing nothing with the first.
+token, sharing nothing with the first — as does a second server code.
 
 ## Command line
 
@@ -157,12 +180,10 @@ Any device's token can add another device, replace the recovery code, or wipe
 the library. So each of those writes a line the server keeps for the account,
 and every other device reads it after its next sync and shows it as a notice —
 "A new device, iPad, joined on 6 October" — with a button that stops that
-device. What a device did itself it is not told about. A device added from the
-console is reported too, as being added by the operator.
+device. What a device did itself it is not told about.
 
 A device token can add at most ten devices to its library in an hour; the
-eleventh is refused with 429 and a sentence saying to wait. The console's own
-*Add a device* is not limited — it is the machine's owner.
+eleventh is refused with 429 and a sentence saying to wait.
 
 ## Configuration
 
@@ -286,7 +307,7 @@ What it shows and what each control does:
 |---|---|
 | **status line** | whether the server is up, on which address, and — when a unit is installed — that systemd is the one running it. Also when there is no server binary to be found, which is the one failure that would otherwise look like a button that does nothing |
 | **counts** | devices, log entries and what the database weighs |
-| **the device list** | every device paired with this server: what it is called, when it was last heard from, and how many entries it has sent. With more than one library on the server the devices are grouped under each library, headed by the name the app gave it (*Library 1*, *Library 2* in the order they were made until it has sent one) and its devices, entries and size; with one there is no heading. The name is the app's and cannot be changed here. Revoked devices stay on the list and say so — a device someone stopped is one they should still be able to see. A device the server has never heard from is not listed or counted: a code that was shown and closed pairs nothing. Those codes are counted under the list (*N codes shown but not used yet*), and *Cancel unused codes* forgets them |
+| **the device list** | every device paired with this server: what it is called, when it was last heard from, and how many entries it has sent. With more than one library on the server the devices are grouped under each library, headed by the name the app gave it (*Library 1*, *Library 2* in the order they were made until it has sent one) and its devices, entries and size; with one there is no heading. The name is the app's and cannot be changed here. Revoked devices stay on the list and say so — a device someone stopped is one they should still be able to see. A device the server has never heard from is not listed or counted: a code that was shown and closed pairs nothing. Those codes are counted under their library (*N codes shown but not used yet*), and server codes not spent yet on a line of their own (*N server codes not used yet*); *Cancel unused codes* forgets both |
 | **Web page password** | under *How it is reached*: the [web page](#the-web-page)'s password, which is the operator token in the config file. Hidden until *Show*; *Copy* puts it on the clipboard for a minute; *Change* writes a new one to the file and restarts a server the window runs (its own, or the unit), so a browser logged in with the old one is asked again. *Copy web page address* and *Open web page* sit on the same row (on a system service's page, on a row of their own): the address is `https://` and the bind host, or the first LAN address when bound to `0.0.0.0`; they are hidden while the server is stopped or has no certificate |
 | **Address** | the bind address and port. Loopback and `0.0.0.0` are offered first because they are the two *decisions*; after them, every address this machine actually answers on, labelled with its interface. Changing either restarts the server, writes the [config file](#configuration), and rewrites the unit when there is one — both, because a unit and a config that disagree are worse than either |
 | **Data directory** | where the database is. Set with `--dir` at launch; not editable here |
@@ -297,8 +318,7 @@ What it shows and what each control does:
 | **Open PocketBase dashboard** | PocketBase's admin interface, which is the real one — see [Administration](#administration) |
 | **Delete synced data** | at the bottom of the Status page, the same control as on the [web page](#the-web-page), for the server the window shows: its own, or the system service at its link. Not drawn while the server is stopped or has no certificate yet, because the server does not serve it over plain http |
 | **Settings** | under *How it is reached*, for the window's own server: what it runs with and which of it may change, as on the web page. The address and port are left out, because the *Address* control above edits them and restarts the server. Changes take effect at the next restart. Not drawn while the server is stopped or has no certificate yet, for the same reason as *Delete synced data* |
-| **Create first device** | with an empty server: makes the library and shows its token, as text and as a QR code, with a menu of which address to put in the code |
-| **Add a device** | with a library already there. While the server runs with a certificate, it asks the server for a code, as the web page does, and shows it. Only when the server cannot be asked — stopped, or without a certificate yet — does it fall back to explaining that a device joins by scanning a code **in SummaReader**, and handing you the `/enroll` request |
+| **Add this server to a device** | asks the server for a one-time code and shows it as a QR code and as text, with when it runs out and a menu of which address to put in the QR. Off while the window's own server is stopped, which says *Start the server to add a device.* See [the first device](#the-first-device-and-every-one-after-it) |
 
 **The console supervises the server as a child process rather than embedding
 it.** It runs the same argv the systemd unit runs — one function produces both,
@@ -334,11 +354,10 @@ devices, which looks exactly like a server nobody has ever paired with.
 
 Click the QR code, or Tab to it and press Enter, to enlarge it for a camera that is further away; a click anywhere or Escape closes it.
 
-The QR code the console draws carries the address, a token and the
-certificate's fingerprint —
-`{"version":2,"server":…,"device_token":…,"server_fingerprint":…}` — and
-deliberately **no key**, unlike the app's own pairing code. It is what typing
-those things by hand would say, in a form a camera can read.
+The QR code carries the address, the certificate's fingerprint and the code,
+and deliberately **no key and no token**, unlike the app's own pairing code: a
+device joining a library already on the server scans a code from SummaReader
+on a device that has it.
 
 ## The web page
 
@@ -376,9 +395,9 @@ after you type `delete` (`POST /operator/wipe` with `{"confirm":"delete"}`
 and the operator token): every library, every account, paired device and
 recovery code, and the pictures' files. The server is then as it was when new,
 except that it keeps its instance id. Each device keeps its own library; its
-token is refused afterwards, so the app shows it as unpaired. The first app to
-press Sync now with only the address makes "My devices" again, and the others
-join with a code. This is not the wipe a device asks for (`POST /wipe`), which
+token is refused afterwards, so the app shows it as unpaired. Unspent server
+codes go too, so the next library comes from a new code, and the others join
+it with a code from the app. This is not the wipe a device asks for (`POST /wipe`), which
 empties its own library and keeps the account and devices. When the rows are gone the server compacts its database (`VACUUM`, then trims the write-ahead log), so the space goes back to the disk rather than staying in the file for reuse; the page says *Compacting the database…* meanwhile, and everything stays refused until it ends. The browser warns once about the
 certificate: compare the fingerprint the page shows with the one in the
 server log before going on.
@@ -400,19 +419,17 @@ the console reach a local server under `--insecure-http`; from anywhere else
 they answer 404 as well, so the operator token never crosses the network in
 the clear.
 
-With no library yet the button is **Create first device**, which makes the
-library and its first device; with one it is **Add a device**, a token into
-that library. A new device is named "A new device"; rename it in the list.
-With more than one library the server refuses and the console is the way
-in, so a second library can never be made from here. Either way the page shows
-the code and the fingerprint — a live device token, shown
-once. Like the console's, the code carries no key: a device that has never
-seen this library still joins by scanning a code in SummaReader.
+**Add this server to a device** shows a one-time server code and the
+fingerprint, as the window does: a device spends it to make its library here
+(see [the first device](#the-first-device-and-every-one-after-it)). Like the
+window's, the code carries no key and no token: a device that should join a
+library already here scans a code in SummaReader on a device that has it.
 
 A server built without the page (`scripts/build-web.sh` was not run before
 `go build`) serves a short note at `/` instead. Without the page, a library's
-first device is paired with `summareader-sync first-device` and later ones with
-a code from an app that is already paired; devices are managed with
+first device is paired with `summareader-sync first-device`, or with a code
+from `POST /operator/invites` below, and later ones with a code from an app
+that is already paired; devices are managed with
 `summareader-sync devices` or the desktop console.
 
 The address in the code is `--public-url` when set, trimmed of a trailing
@@ -428,11 +445,19 @@ it and is absent until the app sends one:
 
 ```sh
 curl -k https://127.0.0.1:8099/operator/pairing -H "Authorization: Bearer <operator-token>"
-# {"libraries":1,"fingerprint":"…"}
-curl -k -X POST https://127.0.0.1:8099/operator/pairing \
-  -H "Authorization: Bearer <operator-token>" -d '{"label":"Phone"}'
-# {"first":false,"server":"…","payload":"…","qr_svg":"<svg…","fingerprint":"…"}
+# {"fingerprint":"…","idle_minutes":60,"libraries":1}
+curl -k -X POST https://127.0.0.1:8099/operator/invites -H "Authorization: Bearer <operator-token>"
+# {"code":"ABCDEFGH","expires_at":"…","payload":"…","qr_svg":"<svg…","fingerprint":"…"}
+curl -k -X DELETE https://127.0.0.1:8099/operator/invites -H "Authorization: Bearer <operator-token>"
+# {"ok":true}
 ```
+
+`/operator/devices` and `/overview` carry `invites`, the number of server
+codes that could still be spent. The codes themselves are kept only as their
+SHA-256 with their expiry, swept once spent or expired at start and daily, and
+never logged or counted in `/metrics`. `POST /operator/pairing` and
+`POST /operator/enroll`, which made a library or a keyless token from the old
+buttons, are gone.
 
 `GET /operator/config` lists each setting with its `value`, its `source`
 (`default`, `file`, `env` or `flag`) and whether it is `editable`; the two
@@ -706,7 +731,7 @@ without a new code. A device stored by a private IP address cannot get that
 trust, keeps asking about the fingerprint, and needs a new pairing code.
 
 **First device.** Open `https://<address>/`, type the operator token
-and press *Create first device*; scan the QR from the app. See
+and press *Add this server to a device*; scan the QR from the app. See
 [The web page](#the-web-page).
 
 ## Administration
