@@ -442,6 +442,8 @@ func registerRoutes(e *core.ServeEvent) error {
 	e.Router.GET("/devices", handleListDevices)
 	e.Router.POST("/revoke", handleRevoke)
 	e.Router.POST("/rename", handleRename)
+	// What the caller's library is called, for the operator's screens.
+	e.Router.POST("/library", handleRenameLibrary)
 
 	// The operator's own routes, on the operator's own credential. Renaming
 	// and revoking exist on /rename and /revoke already, but those answer a
@@ -1162,12 +1164,21 @@ func handleEnroll(e *core.RequestEvent) error {
 	return e.JSON(http.StatusOK, device)
 }
 
+type createAccountRequest struct {
+	// The device's own name, as on /enroll.
+	Label string `json:"label"`
+	// The app's name for the library, which the operator's screens head its
+	// devices with. Optional; card 1197.
+	Library string `json:"library"`
+}
+
 // handleCreateAccount makes a new account (a space) and its first device.
 //
 // The rule is "no account yet, or any device token of this server": it stops
 // strangers filling the disk with accounts, and still lets an invited person
-// make a space of their own. The account label stays empty, because the name
-// is kept encrypted by the devices and the server never learns it.
+// make a space of their own. The account label is the library's name when
+// the app sends one, so the operator can tell the libraries apart; what the
+// library holds stays encrypted, and the name is never logged.
 func handleCreateAccount(e *core.RequestEvent) error {
 	if operatorWipeNow().Running {
 		return wipeInProgress(e)
@@ -1184,13 +1195,20 @@ func handleCreateAccount(e *core.RequestEvent) error {
 		}
 	}
 
-	var body enrollRequest
+	var body createAccountRequest
 	_ = e.BindBody(&body)
-	if body.Label == "" {
-		body.Label = "A new device"
+	label, okLabel := trimLabel(body.Label)
+	library, okLibrary := trimLabel(body.Library)
+	if !okLabel || !okLibrary {
+		return e.JSON(http.StatusBadRequest, map[string]string{
+			"error": "that label is too long",
+		})
+	}
+	if label == "" {
+		label = "A new device"
 	}
 
-	device, err := createAccountFor(e.App, callerAccount, body.Label)
+	device, err := createAccountFor(e.App, callerAccount, library, label)
 	if errors.Is(err, ErrNoAccount) {
 		return authFailed(e, err)
 	}
@@ -1516,6 +1534,46 @@ func handleRename(e *core.RequestEvent) error {
 				"error": "another device on this library is already called that",
 			})
 		}
+		return e.JSON(http.StatusInternalServerError, map[string]string{
+			"error": "could not rename",
+		})
+	}
+	return e.JSON(http.StatusOK, map[string]string{"label": label})
+}
+
+// trimLabel trims a name somebody typed and says whether it fits the
+// column's 200 characters. Refused rather than truncated, as handleRename
+// explains.
+func trimLabel(raw string) (string, bool) {
+	label := strings.TrimSpace(raw)
+	return label, len([]rune(label)) <= 200
+}
+
+// handleRenameLibrary lets a device say what its library is called, as the
+// app names it. Card 1197.
+//
+// The caller's own library, always: there is no account in the body, so a
+// token renames the library it syncs and nothing else. An empty name clears
+// it, and the screens fall back to numbering it.
+func handleRenameLibrary(e *core.RequestEvent) error {
+	accountID, _, err := authenticate(e)
+	if err != nil {
+		return authFailed(e, err)
+	}
+	var body renameRequest
+	_ = e.BindBody(&body)
+	label, ok := trimLabel(body.Label)
+	if !ok {
+		return e.JSON(http.StatusBadRequest, map[string]string{
+			"error": "that label is too long",
+		})
+	}
+	record, err := e.App.FindRecordById(collAccounts, accountID)
+	if err == nil {
+		record.Set("label", label)
+		err = e.App.Save(record)
+	}
+	if err != nil {
 		return e.JSON(http.StatusInternalServerError, map[string]string{
 			"error": "could not rename",
 		})

@@ -44,6 +44,12 @@ class _Server {
     },
   ];
 
+  /// The libraries `/operator/devices` lists; one, so no heading, unless a
+  /// test says otherwise.
+  List<Map<String, dynamic>> libraryRows = [
+    {'id': 'l1', 'label': 'Home', 'devices': 2, 'entries': 4, 'bytes': 2048},
+  ];
+
   /// What `/operator/devices` does instead of answering: a status, or null
   /// for an unreachable server.
   int? devicesStatus = 200;
@@ -90,6 +96,7 @@ class _Server {
             'bytes': 2048,
             'computed_at': '2026-11-30T10:00:00Z',
             'accounts': 1,
+            'libraries': libraryRows,
           },
         ),
         final other => (other, <String, dynamic>{}),
@@ -214,6 +221,41 @@ void main() {
         if (path == '/operator/remove') (body as Map)['device'],
     ];
     expect(removed, ['u2']);
+  });
+
+  testWidgets('the page heads each library with its name (card 1197)', (
+    tester,
+  ) async {
+    final server = _Server()
+      ..devices = [
+        {
+          'id': 'd1',
+          'account': 'l1',
+          'label': 'Phone',
+          'last_seen': '2026-11-30T09:00:00Z',
+        },
+        {
+          'id': 'd2',
+          'account': 'l2',
+          'label': 'Laptop',
+          'last_seen': '2026-11-30T09:00:00Z',
+        },
+      ]
+      ..libraryRows = [
+        {
+          'id': 'l1',
+          'label': '<b>Home</b>',
+          'devices': 1,
+          'entries': 0,
+          'bytes': 0,
+        },
+        {'id': 'l2', 'devices': 1, 'entries': 0, 'bytes': 0},
+      ];
+    await _open(tester, server: server);
+    await _login(tester, 'good');
+    // As text: a name is whatever somebody typed.
+    expect(find.text('<b>Home</b>'), findsOneWidget);
+    expect(find.text('Library 2'), findsOneWidget);
   });
 
   testWidgets('the wrong password is refused and forgotten', (tester) async {

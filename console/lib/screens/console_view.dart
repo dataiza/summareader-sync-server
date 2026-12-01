@@ -37,6 +37,7 @@ class ConsoleState {
     this.bytes = 0,
     this.statsAt,
     this.paired = const [],
+    this.libraryRows = const [],
     this.hosts = const [],
     this.atLogin = false,
     this.autostart = false,
@@ -128,6 +129,10 @@ class ConsoleState {
   final DateTime? statsAt;
 
   final List<PairedDevice> paired;
+
+  /// Each library on the server, in the order it was made. With more than one
+  /// the device list is grouped under them. Card 1197.
+  final List<ServerLibrary> libraryRows;
 
   /// The addresses the bind chooser offers, already in the order it offers
   /// them: the two decisions, then what this machine answers on.
@@ -224,6 +229,7 @@ class ConsoleState {
     bytes: bytes,
     statsAt: statsAt,
     paired: paired,
+    libraryRows: libraryRows,
     hosts: hosts,
     atLogin: atLogin,
     autostart: autostart ?? this.autostart,
@@ -890,34 +896,64 @@ class _ConsoleViewState extends State<ConsoleView> {
   /// been stopped is something whoever stopped it should still be able to see.
   /// A code nobody has used yet is not a device: closing the dialog does not
   /// pair anything, so those are counted under the list and can be cancelled.
+  ///
+  /// With more than one library each heads its own devices, by the name the
+  /// app gave it or by its place in the order they were made, so a server
+  /// holding several says which devices sync which. One library needs no
+  /// heading. The name is drawn as text and nothing else: it is whatever
+  /// somebody typed. Card 1197.
   Widget _devices() {
-    final paired = [
-      for (final d in state.paired)
-        if (d.paired) d,
-    ];
-    final unused = state.paired.where((d) => d.unused).length;
+    final libraries = state.libraryRows;
+    final grouped = libraries.length > 1;
+    final dim = Ar.bodyStyle(13.5, color: Ar.dim(0.6));
+    Iterable<PairedDevice> on(ServerLibrary library) =>
+        state.paired.where((d) => d.account == library.id);
+    List<Widget> group(Iterable<PairedDevice> rows) {
+      final paired = [
+        for (final d in rows)
+          if (d.paired) d,
+      ];
+      final unused = rows.where((d) => d.unused).length;
+      return [
+        if (paired.isEmpty)
+          Text('No devices paired yet.', style: dim)
+        else
+          for (final device in paired) _deviceRow(device),
+        if (unused > 0)
+          Text('${plural(unused, 'code')} shown but not used yet', style: dim),
+      ];
+    }
+
     return _section(
       'Devices',
       'Who is paired with this server, and when each was last heard from.',
       _card([
-        if (paired.isEmpty)
-          Text(
-            'No devices paired yet.',
-            style: Ar.bodyStyle(13.5, color: Ar.dim(0.6)),
-          )
+        if (!grouped)
+          ...group(state.paired)
         else
-          for (final device in paired) _deviceRow(device),
-        if (unused > 0) ...[
-          Text(
-            '${plural(unused, 'code')} shown but not used yet',
-            style: Ar.bodyStyle(13.5, color: Ar.dim(0.6)),
-          ),
-          if (widget.onCancelUnused != null)
-            PillButton(
-              label: 'Cancel unused codes',
-              onTap: widget.onCancelUnused,
+          for (final (i, library) in libraries.indexed) ...[
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  library.label.isEmpty ? 'Library ${i + 1}' : library.label,
+                  style: Ar.bodyStyle(15, weight: FontWeight.w600),
+                ),
+                Text(
+                  '${plural(on(library).where((d) => d.paired).length, 'device')}'
+                  ' · ${plural(library.entries, 'entry')} · '
+                  '${megabytes(library.bytes)}',
+                  style: Ar.bodyStyle(12.5, color: Ar.dim(0.6)),
+                ),
+              ],
             ),
-        ],
+            ...group(on(library)),
+          ],
+        if (state.paired.any((d) => d.unused) && widget.onCancelUnused != null)
+          PillButton(
+            label: 'Cancel unused codes',
+            onTap: widget.onCancelUnused,
+          ),
       ]),
     );
   }

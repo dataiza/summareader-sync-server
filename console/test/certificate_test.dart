@@ -65,6 +65,7 @@ void main() {
     late HttpServer https;
     late Directory dir;
     var requests = 0;
+    var asked = '';
 
     setUp(() async {
       requests = 0;
@@ -75,6 +76,7 @@ void main() {
       https = await HttpServer.bindSecure('127.0.0.1', 0, context);
       https.listen((request) {
         requests++;
+        asked = '${request.uri.path} ${request.headers.value('authorization')}';
         request.response
           ..headers.contentType = ContentType.json
           ..write(jsonEncode({'devices': <Object>[]}))
@@ -103,6 +105,12 @@ void main() {
       expect(server.fingerprint, _fixtureFingerprint);
       expect(await server.overview(), {'devices': <Object>[]});
       expect(requests, 1);
+    });
+
+    test('its own devices come from the operator route, which names the '
+        'libraries', () async {
+      await serverWith(_fixtureCert).overview();
+      expect(asked, '/operator/devices Bearer o');
     });
 
     test('and refuses a server whose certificate is not that one', () async {

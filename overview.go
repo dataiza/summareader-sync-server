@@ -36,6 +36,22 @@ type overview struct {
 	// most once a minute (see stats.go), so the console says "as of" this.
 	ComputedAt string           `json:"computed_at"`
 	Devices    []overviewDevice `json:"devices"`
+	// Each library, in the order it was made. Card 1197.
+	Libraries []overviewLibrary `json:"libraries"`
+}
+
+// One library, as the screens head a group of devices with it.
+type overviewLibrary struct {
+	ID string `json:"id"`
+	// The app's name for it, sent when the app made it or renamed it. Only
+	// on the operator's route: handleOverview clears it, because a dashboard
+	// has no use for what somebody called their library.
+	Label string `json:"label,omitempty"`
+	// Every device row on it, a code nobody used yet included. The screens
+	// count the paired ones from the device list themselves.
+	Devices int64 `json:"devices"`
+	Entries int64 `json:"entries"`
+	Bytes   int64 `json:"bytes"`
 }
 
 // One paired device, as the operator's window shows it.
@@ -76,6 +92,9 @@ func handleOverview(e *core.RequestEvent) error {
 			"error": "unavailable",
 		})
 	}
+	for i := range out.Libraries {
+		out.Libraries[i].Label = ""
+	}
 	return e.JSON(http.StatusOK, out)
 }
 
@@ -87,7 +106,11 @@ func handleOverview(e *core.RequestEvent) error {
 // device rows are read here, on every request: they are a handful of small
 // rows, and a device just renamed or revoked must show the change at once.
 func collectOverview(app core.App) (overview, error) {
-	out := overview{Uptime: time.Since(started).Seconds(), Devices: []overviewDevice{}}
+	out := overview{
+		Uptime:    time.Since(started).Seconds(),
+		Devices:   []overviewDevice{},
+		Libraries: []overviewLibrary{},
+	}
 
 	stats, err := statsFor(app)
 	if err != nil {
@@ -117,7 +140,9 @@ func collectOverview(app core.App) (overview, error) {
 	if err != nil {
 		return out, err
 	}
+	perLibrary := map[string]int64{}
 	for _, row := range rows {
+		perLibrary[row.Account]++
 		out.Devices = append(out.Devices, overviewDevice{
 			ID:       row.ID,
 			Label:    row.Label,
@@ -126,6 +151,29 @@ func collectOverview(app core.App) (overview, error) {
 			LastSeen: row.LastSeen,
 			Client:   row.Client,
 			Entries:  stats.DeviceEntries[row.ID],
+		})
+	}
+
+	// ponytail: rowid is the order the accounts were inserted in, as the
+	// collection has no created column; a VACUUM may renumber it but keeps
+	// the order.
+	var libraries []struct {
+		ID    string `db:"id"`
+		Label string `db:"label"`
+	}
+	err = app.DB().NewQuery(
+		"SELECT id, COALESCE(label, '') AS label FROM " + collAccounts + " ORDER BY rowid",
+	).All(&libraries)
+	if err != nil {
+		return out, err
+	}
+	for _, row := range libraries {
+		out.Libraries = append(out.Libraries, overviewLibrary{
+			ID:      row.ID,
+			Label:   row.Label,
+			Devices: perLibrary[row.ID],
+			Entries: stats.AccountEntries[row.ID],
+			Bytes:   stats.AccountBytes[row.ID],
 		})
 	}
 	return out, nil

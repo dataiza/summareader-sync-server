@@ -5,6 +5,9 @@ release workflow refuses to publish without a section here that names it.
 
 ## Unreleased
 
+- The window and the web page group the device list by library when the server holds more than one: each library is headed by its name and its devices, entries and size, and a library with no name yet is *Library 1*, *Library 2* in the order it was made. Unused codes are counted under the library they belong to. With one library the list looks as before.
+- `GET /operator/devices` and `/overview` list `libraries` (`id`, `devices`, `entries`, `bytes`, in the order they were made); only `/operator/devices`, on the operator token, carries each library's `label`. The window lists its own server from `/operator/devices` when it has the certificate.
+- `POST /accounts` takes an optional `library`, the app's name for the library it makes, and `POST /library` with `{"label": …}` on a device's token renames the caller's own library; an empty name clears it. Both names, and the device's `label` on `POST /accounts`, are trimmed and refused with 400 past 200 characters, where a long device name used to fail with 500.
 - Under `--insecure-http`, the operator routes that rename, stop, resume and remove devices answer 404 over plain HTTP from anywhere but the server's own machine, as the web page's routes already did, so the operator token is not sent across the network in the clear. `summareader-sync devices` against `http://127.0.0.1` keeps working.
 - The pairing QR code is drawn black on white in the dark theme too. It was drawn light on dark there, and phone cameras did not recognise it. Clicked, it opens at 0.4 of the screen's shorter side rather than 0.8.
 

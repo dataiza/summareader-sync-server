@@ -64,6 +64,7 @@ class _WebConsoleState extends State<WebConsole> with WidgetsBindingObserver {
   String? _fingerprint;
   int _libraries = 0;
   List<PairedDevice> _paired = const [];
+  List<ServerLibrary> _libraryRows = const [];
   int _entries = 0;
   int _bytes = 0;
   DateTime? _statsAt;
@@ -228,6 +229,7 @@ class _WebConsoleState extends State<WebConsole> with WidgetsBindingObserver {
         for (final device in body['devices'] as List? ?? const [])
           if (device is Map<String, dynamic>) PairedDevice.fromJson(device),
       ];
+      _libraryRows = ServerLibrary.listIn(body);
       _entries = (body['entries'] as num?)?.toInt() ?? 0;
       _bytes = (body['bytes'] as num?)?.toInt() ?? 0;
       _statsAt = DateTime.tryParse(body['computed_at'] as String? ?? '');
@@ -358,6 +360,7 @@ class _WebConsoleState extends State<WebConsole> with WidgetsBindingObserver {
           bytes: _bytes,
           statsAt: _statsAt,
           paired: _paired,
+          libraryRows: _libraryRows,
           error: _refreshError ?? _actionError,
         ),
         onPair: _pair,

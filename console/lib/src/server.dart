@@ -353,13 +353,19 @@ class SyncServer {
   /// a dialog: this runs on every poll, and a server that is down is
   /// already saying so on the line above.
   ///
-  /// A system service's comes from the operator's route, which answers the
-  /// same shape to the password the window holds.
-  Future<Map<String, dynamic>?> overview() => _asking(
-    tokens.metrics,
-    (api) => api.getJson(system ? '/operator/devices' : '/overview'),
-    null,
-  );
+  /// It comes from the operator's route, which answers the same shape and
+  /// names each library (card 1197), and which a system service answers to
+  /// the password the window holds. Only over TLS: without a certificate the
+  /// window asks `/overview` on the metrics token, as it used to, and the
+  /// libraries are numbered rather than named.
+  Future<Map<String, dynamic>?> overview() {
+    final named = system || fingerprint != null;
+    return _asking(
+      named ? tokens.operator : tokens.metrics,
+      (api) => api.getJson(named ? '/operator/devices' : '/overview'),
+      null,
+    );
+  }
 
   /// The Prometheus text, for the two numbers /overview does not carry in the
   /// same shape. One request, parsed for what it needs.

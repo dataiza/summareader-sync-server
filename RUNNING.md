@@ -59,6 +59,13 @@ do it — it checks the fingerprint, and curl cannot.)
 
 Separate tokens per device are what make revoking one device possible at all.
 
+**A library's name** is the app's. It sends it as `library` beside the
+device's `label` when it makes a library (`POST /accounts`), and again with
+`POST /library` and `{"label": "…"}` on a device's token when it changes,
+which renames the caller's own library and no other; an empty name clears it.
+Both are trimmed and refused past 200 characters, as device names are. The
+server shows the name on the operator's screens and does nothing else with it.
+
 Running `first-device` a second time does not add a device. It creates a
 second, unrelated library on the same server, with its own account and its own
 token, sharing nothing with the first.
@@ -279,7 +286,7 @@ What it shows and what each control does:
 |---|---|
 | **status line** | whether the server is up, on which address, and — when a unit is installed — that systemd is the one running it. Also when there is no server binary to be found, which is the one failure that would otherwise look like a button that does nothing |
 | **counts** | devices, log entries and what the database weighs |
-| **the device list** | every device paired with this server: what it is called, when it was last heard from, and how many entries it has sent. Revoked devices stay on the list and say so — a device someone stopped is one they should still be able to see. A device the server has never heard from is not listed or counted: a code that was shown and closed pairs nothing. Those codes are counted under the list (*N codes shown but not used yet*), and *Cancel unused codes* forgets them |
+| **the device list** | every device paired with this server: what it is called, when it was last heard from, and how many entries it has sent. With more than one library on the server the devices are grouped under each library, headed by the name the app gave it (*Library 1*, *Library 2* in the order they were made until it has sent one) and its devices, entries and size; with one there is no heading. The name is the app's and cannot be changed here. Revoked devices stay on the list and say so — a device someone stopped is one they should still be able to see. A device the server has never heard from is not listed or counted: a code that was shown and closed pairs nothing. Those codes are counted under the list (*N codes shown but not used yet*), and *Cancel unused codes* forgets them |
 | **Web page password** | under *How it is reached*: the [web page](#the-web-page)'s password, which is the operator token in the config file. Hidden until *Show*; *Copy* puts it on the clipboard for a minute; *Change* writes a new one to the file and restarts a server the window runs (its own, or the unit), so a browser logged in with the old one is asked again. *Copy web page address* and *Open web page* sit on the same row (on a system service's page, on a row of their own): the address is `https://` and the bind host, or the first LAN address when bound to `0.0.0.0`; they are hidden while the server is stopped or has no certificate |
 | **Address** | the bind address and port. Loopback and `0.0.0.0` are offered first because they are the two *decisions*; after them, every address this machine actually answers on, labelled with its interface. Changing either restarts the server, writes the [config file](#configuration), and rewrites the unit when there is one — both, because a unit and a config that disagree are worse than either |
 | **Data directory** | where the database is. Set with `--dir` at launch; not editable here |
@@ -414,7 +421,10 @@ load balancer or a port forward that may not be one the phone can reach, so
 set `--public-url` there.
 
 The page calls these routes, which a script can call as well;
-`GET /operator/devices` gives the overview's counts and the device rows:
+`GET /operator/devices` gives the overview's counts and the device rows, each
+with the `account` it syncs, and `libraries`, each library in the order it was
+made as `{id, label, devices, entries, bytes}`; `label` is the app's name for
+it and is absent until the app sends one:
 
 ```sh
 curl -k https://127.0.0.1:8099/operator/pairing -H "Authorization: Bearer <operator-token>"
@@ -838,7 +848,9 @@ server can offer is a wipe.
 
 `GET /overview` answers the same token with the console's version of the same
 question: totals, plus every device with its label, last-seen and how much it
-has appended. It exists because `/metrics` is counts-only by design — a
+has appended, and each library's devices, entries and bytes by its id. Not
+the library's name: that is only on `/operator/devices`, on the operator
+token, since this one is the token handed to a dashboard. It exists because `/metrics` is counts-only by design — a
 per-device table there would mean Prometheus labels carrying people's device
 names — and because `/devices` answers a *device* token and is scoped to that
 device's account, which an operator's console does not have. Nothing in it

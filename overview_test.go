@@ -1,6 +1,11 @@
 package main
 
 import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/pocketbase/pocketbase/core"
@@ -137,5 +142,67 @@ func TestTheIdentitySurvivesABoot(t *testing.T) {
 
 	if after := instanceId(app); after != before {
 		t.Fatalf("identity changed from %q to %q across a boot", before, after)
+	}
+}
+
+// Card 1197: each library with its own counts, in the order the libraries
+// were made, so the screens can group the devices under them.
+func TestOverviewListsEachLibrary(t *testing.T) {
+	app := emptyTestApp(t)
+	first, err := createAccount(app, "", "Desktop")
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := createAccount(app, "Work", "Laptop")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := enrollDevice(app, second.AccountID, "Phone", ""); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 3; i++ {
+		if _, err := appendEntry(app, second.AccountID, second.DeviceID, "payload"); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	out, err := collectOverview(app)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []overviewLibrary{
+		{ID: first.AccountID, Devices: 1},
+		{ID: second.AccountID, Label: "Work", Devices: 2, Entries: 3, Bytes: 3 * int64(len("payload"))},
+	}
+	if !reflect.DeepEqual(out.Libraries, want) {
+		t.Fatalf("libraries = %+v, want %+v", out.Libraries, want)
+	}
+}
+
+// A library's name is the operator's to see, not the dashboard's: /overview
+// answers the metrics token, which is handed to monitoring and forgotten.
+func TestOverviewOnTheMetricsTokenCarriesNoLibraryNames(t *testing.T) {
+	app := emptyTestApp(t)
+	t.Setenv("SUMMAREADER_METRICS_TOKEN", "m")
+	if _, err := createAccount(app, "Private name", "Desktop"); err != nil {
+		t.Fatal(err)
+	}
+	request := httptest.NewRequest(http.MethodGet, "/overview", nil)
+	request.Header.Set("Authorization", "Bearer m")
+	recorder := httptest.NewRecorder()
+	event := &core.RequestEvent{App: app}
+	event.Request, event.Response = request, recorder
+	if err := handleOverview(event); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(recorder.Body.String(), "Private name") {
+		t.Fatalf("/overview named a library: %s", recorder.Body)
+	}
+	var answer overview
+	if err := json.Unmarshal(recorder.Body.Bytes(), &answer); err != nil {
+		t.Fatal(err)
+	}
+	if len(answer.Libraries) != 1 || answer.Libraries[0].Devices != 1 {
+		t.Fatalf("libraries = %+v, want one with its device", answer.Libraries)
 	}
 }

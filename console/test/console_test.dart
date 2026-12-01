@@ -31,6 +31,7 @@ void main() {
   _theFirstRun();
   _changingTheDirectory();
   _deviceControls();
+  _librariesGroupTheDevices();
   _startingWithTheWindow();
   _serverIssuedCode();
   _polling();
@@ -1284,7 +1285,9 @@ void _serverIssuedCode() {
         dir.path,
         MockClient((request) async {
           final path = request.url.path;
-          if (path == '/overview') {
+          // With a certificate the window lists its own server from the
+          // operator's route, which names the libraries (card 1197).
+          if (path == '/operator/devices') {
             await hold;
             return http.Response(jsonEncode({'devices': devices}), 200);
           }
@@ -2274,5 +2277,92 @@ void _enterPresses() {
     await tester.pump();
 
     expect(pressed, 1);
+  });
+}
+
+void _librariesGroupTheDevices() {
+  group('the devices are grouped by library (card 1197)', () {
+    const seen = '2026-12-01T10:00:00Z';
+    Future<void> show(WidgetTester tester, ConsoleState state) =>
+        tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: SingleChildScrollView(
+                child: ConsoleView(state: state, onCancelUnused: () {}),
+              ),
+            ),
+          ),
+        );
+
+    testWidgets('two libraries: each heads its own devices', (tester) async {
+      tester.view.physicalSize = const Size(1200, 3000);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await show(
+        tester,
+        ConsoleState(
+          dir: '/tmp',
+          addr: '127.0.0.1:8099',
+          libraries: 2,
+          libraryRows: const [
+            ServerLibrary(id: 'w', label: 'Work', entries: 3, bytes: 2097152),
+            ServerLibrary(id: 'h'),
+          ],
+          paired: const [
+            PairedDevice(id: 'a', account: 'h', label: 'Phone', lastSeen: seen),
+            PairedDevice(
+              id: 'b',
+              account: 'w',
+              label: 'Laptop',
+              lastSeen: seen,
+            ),
+            PairedDevice(
+              id: 'c',
+              account: 'w',
+              label: 'Tablet',
+              lastSeen: seen,
+            ),
+            PairedDevice(id: 'd', account: 'h', label: 'A new device'),
+          ],
+        ),
+      );
+
+      // The second has no name yet, so it is numbered by when it was made.
+      expect(find.text('Work'), findsOneWidget);
+      expect(find.text('Library 2'), findsOneWidget);
+      expect(find.text('2 devices · 3 entries · 2.0 MB'), findsOneWidget);
+      expect(find.text('1 device · 0 entries · 0.0 MB'), findsOneWidget);
+      double y(String text) => tester.getTopLeft(find.text(text)).dy;
+      expect(y('Work'), lessThan(y('Laptop')));
+      expect(y('Tablet'), lessThan(y('Library 2')));
+      expect(y('Library 2'), lessThan(y('Phone')));
+      // The unused code is counted under the library it belongs to.
+      expect(find.text('1 code shown but not used yet'), findsOneWidget);
+      expect(y('Library 2'), lessThan(y('1 code shown but not used yet')));
+      expect(find.text('A new device'), findsNothing);
+    });
+
+    testWidgets('one library: no heading, the list as before', (tester) async {
+      await show(
+        tester,
+        ConsoleState(
+          dir: '/tmp',
+          addr: '127.0.0.1:8099',
+          libraries: 1,
+          libraryRows: const [ServerLibrary(id: 'w', label: 'Work')],
+          paired: const [
+            PairedDevice(
+              id: 'b',
+              account: 'w',
+              label: 'Laptop',
+              lastSeen: seen,
+            ),
+          ],
+        ),
+      );
+      expect(find.text('Laptop'), findsOneWidget);
+      expect(find.text('Work'), findsNothing);
+      expect(find.text('Library 1'), findsNothing);
+    });
   });
 }

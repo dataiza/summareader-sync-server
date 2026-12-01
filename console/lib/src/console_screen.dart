@@ -551,6 +551,9 @@ class _ConsoleScreenState extends State<ConsoleScreen>
             ? _state.statsAt
             : DateTime.tryParse(overview['computed_at'] as String? ?? ''),
         paired: devices ?? _state.paired,
+        libraryRows: overview == null
+            ? _state.libraryRows
+            : ServerLibrary.listIn(overview),
         hosts: bindHosts(splitBind(_server.addr).$1, lan),
         linux: Platform.isLinux,
         name: _name,

@@ -78,7 +78,7 @@ type Device struct {
 //
 // Counted and created in one transaction, so two strangers reaching an empty
 // server at once make one account, not two.
-func createAccountFor(app core.App, callerAccount, deviceLabel string) (*Device, error) {
+func createAccountFor(app core.App, callerAccount, library, deviceLabel string) (*Device, error) {
 	var device *Device
 	err := app.RunInTransaction(func(tx core.App) error {
 		if callerAccount == "" {
@@ -91,7 +91,7 @@ func createAccountFor(app core.App, callerAccount, deviceLabel string) (*Device,
 			}
 		}
 		var err error
-		device, err = createAccount(tx, "", deviceLabel)
+		device, err = createAccount(tx, library, deviceLabel)
 		return err
 	})
 	return device, err

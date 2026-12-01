@@ -55,7 +55,7 @@ be capable of catching the bug rather than merely passing.
 
 | Knows | Does not know |
 |---|---|
-| account ids | who the account belongs to |
+| account ids, and the name the app gives each library | who the account belongs to |
 | device tokens | what any device is called by its owner |
 | sequence numbers | what order means to the client |
 | ciphertext, by size | anything inside it |
@@ -68,12 +68,13 @@ path.
 
 ```
 POST /enroll     issue a token for another device on this account
-POST /accounts   make a new account and its first device token — no token while the server has none, otherwise any device's
+POST /accounts   make a new account and its first device token — no token while the server has none, otherwise any device's; `library` names it
 POST /recovery   record what a typed recovery code must later prove
 POST /join       trade proof of that code for a token — no token required
 GET  /devices    list them — never with their tokens
 POST /revoke     stop one syncing
 POST /rename     the caller says what it is called
+POST /library    the caller says what its library is called; empty clears it
 ```
 
 ## The operator's own routes
