@@ -1,7 +1,6 @@
 package main
 
 import (
-	_ "embed"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -14,17 +13,11 @@ import (
 	qrcode "github.com/skip2/go-qrcode"
 )
 
-// Pairing from a browser, for a server with no desktop console beside it — a
-// pod in Kubernetes, a box in a cupboard. The page draws the same code the
-// console draws (console/lib/src/pairing.dart is the contract), behind the
-// operator token, which the page asks for as a password.
-//
-// The page itself is not behind the token: it holds nothing until the
-// password is typed, and keeps that in a JS variable, never in storage. It is
-// still off when no token is set, like every operator route.
-
-//go:embed pairpage.html
-var pairPage string
+// The operator routes behind the web page (webpage.go), for a server with no
+// desktop console beside it: pairing draws the same code the console draws
+// (console/lib/src/pairing.dart is the contract), and the device list and the
+// wipe act on the whole server. All of them want the operator token and answer
+// as if absent when no token is set.
 
 // Nothing on the page or behind it may come from anywhere else, or sit in a
 // cache: what it shows is a live device token.
@@ -45,18 +38,6 @@ func pairIdleMinutes() int {
 		return settings.PairIdleMinutes
 	}
 	return defaultPairIdle
-}
-
-func handlePairPage(e *core.RequestEvent) error {
-	if operatorToken() == "" || plainHTTP(e) {
-		return e.NotFoundError("", nil)
-	}
-	noStore(e)
-	// Inline style and script only; fetches to this server only. The QR is an
-	// inline SVG for the same reason.
-	e.Response.Header().Set("Content-Security-Policy",
-		"default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
-	return e.HTML(http.StatusOK, pairPage)
 }
 
 // The page's first question after the password: which button to show, and the
@@ -224,10 +205,11 @@ func qrSVG(payload string) (string, error) {
 	return svg.String(), nil
 }
 
-// The console's device list, for the page: the same rows /overview
-// gives, on the operator token rather than the metrics one, because this page
-// renames and removes and the metrics token is meant to be handed to a
-// dashboard.
+// The console's overview, for the page: the same counts and device rows
+// /overview gives, on the operator token rather than the metrics one, because
+// this page renames and removes and the metrics token is meant to be handed to
+// a dashboard. The whole object rather than the rows alone, because the page
+// is the console's status screen as well as its device list.
 func handleOperatorDevices(e *core.RequestEvent) error {
 	noStore(e)
 	if plainHTTP(e) {
@@ -240,7 +222,7 @@ func handleOperatorDevices(e *core.RequestEvent) error {
 	if err != nil {
 		return e.JSON(http.StatusInternalServerError, map[string]string{"error": "unavailable"})
 	}
-	return e.JSON(http.StatusOK, map[string]any{"devices": out.Devices})
+	return e.JSON(http.StatusOK, out)
 }
 
 // Who emptied the library, as the receipt and the devices' notice name it.

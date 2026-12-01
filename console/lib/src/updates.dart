@@ -20,7 +20,8 @@ import 'package:cryptography/cryptography.dart'
     show Ed25519, KeyPairType, Signature, SimplePublicKey;
 import 'package:http/http.dart' as http;
 
-import 'version.dart';
+import '../screens/console_view.dart' show Release;
+import '../screens/version.dart';
 
 /// The public half of the key every release's `SHA256SUMS` is signed with,
 /// as SPKI DER in base64; the raw Ed25519 key is its last 32 bytes. Card 719.
@@ -50,11 +51,6 @@ String? runningImage([Map<String, String>? environment]) {
   return named != null && named.isNotEmpty ? named : null;
 }
 
-/// A release, reduced to the things worth acting on: its version, its image,
-/// and the signed manifest that vouches for the image (card 719). The manifest
-/// and its signature are null for a release made before releases were signed,
-/// which [replaceRunningImage] then refuses.
-typedef Release = ({String version, Uri image, Uri? sums, Uri? signature});
 
 /// Asks what the newest release is. An interface so a test can answer.
 abstract class Updates {

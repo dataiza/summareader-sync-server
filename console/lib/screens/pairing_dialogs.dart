@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -7,9 +6,9 @@ import 'package:qr_flutter/qr_flutter.dart';
 import 'package:summareader_ui/summareader_ui.dart';
 
 import 'addresses.dart';
+import 'api.dart';
 import 'format.dart';
 import 'pairing.dart';
-import 'server.dart';
 
 /// The shell every dialog in this console sits in, so they read as pages of it
 /// rather than as whatever the platform's dialog looks like.
@@ -132,11 +131,38 @@ Future<void> copySecret(String secret) async {
   });
 }
 
+/// A code the server has already made, drawn as it sent it.
+///
+/// The web page has no chooser to offer: the address in the code is the one
+/// the browser reached the server on, which is the only address the page can
+/// know is right.
+Future<void> showServerCode(
+  BuildContext context, {
+  required String server,
+  required String token,
+  String? fingerprint,
+  required bool first,
+}) => showConsoleDialog(
+  context,
+  first
+      ? 'Paste this into SummaReader'
+      : 'For a device that already has this library',
+  _TokenBody(
+    device: FirstDevice(accountId: '', deviceId: '', token: token),
+    hosts: const [],
+    port: '',
+    server: server,
+    keyless: !first,
+    fingerprint: fingerprint,
+  ),
+);
+
 class _TokenBody extends StatefulWidget {
   const _TokenBody({
     required this.device,
     required this.hosts,
     required this.port,
+    this.server,
     this.keyless = false,
     this.fingerprint,
   });
@@ -144,6 +170,10 @@ class _TokenBody extends StatefulWidget {
   final FirstDevice device;
   final List<LanAddr> hosts;
   final String port;
+
+  /// The address to put in the code, when it is already known. Skips the
+  /// chooser.
+  final String? server;
 
   /// The server's certificate, which the code carries and the dialog shows.
   /// Null for a server from before certificates. Card 713.
@@ -167,7 +197,9 @@ class _TokenBodyState extends State<_TokenBody> {
   @override
   Widget build(BuildContext context) {
     final chosen = _chosen;
-    final where = chosen == null
+    final where = widget.server != null
+        ? widget.server!
+        : chosen == null
         ? ''
         : reachableUrl(
             '${chosen.ip}:${widget.port}',
@@ -179,9 +211,10 @@ class _TokenBodyState extends State<_TokenBody> {
     // on its first start, so this is only an old data folder; loopback never
     // leaves the machine and stays allowed. Card 1033.
     final unencrypted =
+        widget.server == null &&
         widget.fingerprint == null &&
         chosen != null &&
-        !(InternetAddress.tryParse(chosen.ip)?.isLoopback ?? false);
+        !isLoopbackHost(chosen.ip);
     final payload = where.isEmpty || unencrypted
         ? null
         : pairingPayload(
@@ -238,8 +271,10 @@ class _TokenBodyState extends State<_TokenBody> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Eyebrow('Account ${widget.device.accountId}'),
-                  const SizedBox(height: 8),
+                  if (widget.device.accountId.isNotEmpty) ...[
+                    Eyebrow('Account ${widget.device.accountId}'),
+                    const SizedBox(height: 8),
+                  ],
                   SelectableText(
                     widget.device.token,
                     style: Ar.bodyStyle(13, height: 1.5),

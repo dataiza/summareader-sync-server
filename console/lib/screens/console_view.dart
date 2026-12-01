@@ -1,3 +1,4 @@
+import 'dart:async';
 // AppExitResponse lives here rather than in the widgets layer.
 import 'dart:ui' show AppExitResponse;
 
@@ -5,11 +6,16 @@ import 'package:flutter/material.dart';
 import 'package:summareader_ui/summareader_ui.dart';
 
 import 'addresses.dart';
-import 'updates.dart';
-import 'version.dart';
+import 'api.dart';
 import 'format.dart';
 import 'pairing.dart';
-import 'server.dart';
+import 'version.dart';
+
+/// A release, reduced to the things worth acting on: its version, its image,
+/// and the signed manifest that vouches for the image (card 719). The manifest
+/// and its signature are null for a release made before releases were signed,
+/// which [replaceRunningImage] then refuses.
+typedef Release = ({String version, Uri image, Uri? sums, Uri? signature});
 
 /// Everything the console is drawn from: a handful of strings, a handful of
 /// flags, and the device list.
@@ -44,7 +50,14 @@ class ConsoleState {
     this.autoUpdate = false,
     this.updateInstalled,
     this.fingerprint,
+    this.desktop = true,
   });
+
+  /// Whether this is the desktop window. The web page is the same screen
+  /// served by the server itself: there is no process to start, no binary to
+  /// be missing and no browser to open a dashboard in, so it draws none of
+  /// those controls.
+  final bool desktop;
 
   /// The SHA-256 of the server's certificate, or null for a server that has
   /// none yet. Shown, because it is what somebody compares against the
@@ -127,10 +140,14 @@ class ConsoleState {
   final String? error;
 
   String get statusLine {
-    if (serverBinary == null) return 'No server binary found';
-    if (!running) return 'Stopped';
+    if (desktop && serverBinary == null) return 'No server binary found';
+    if (desktop && !running) return 'Stopped';
     // Who is running it is the badge beside this line, not more words in it.
-    return 'Running on ${fingerprint == null ? 'http' : 'https'}://$addr';
+    // The web page is served over TLS and nothing else, so it is https there
+    // even when an authority signed the certificate and there is no
+    // fingerprint to show.
+    final secure = fingerprint != null || !desktop;
+    return 'Running on ${secure ? 'https' : 'http'}://$addr';
   }
 
   /// The same state with a different message, or none. One-line copiers
@@ -206,6 +223,7 @@ class ConsoleState {
     // line about restarting arrived without the button that does it.
     updateInstalled: keepUpdate ? this.updateInstalled : updateInstalled,
     fingerprint: fingerprint,
+    desktop: desktop,
   );
 
   String get countsLine =>
@@ -242,6 +260,8 @@ class ConsoleView extends StatefulWidget {
     this.onDownloadUpdate,
     this.onDismissUpdate,
     this.onRestart,
+    this.onLogout,
+    this.footer,
   });
 
   final ConsoleState state;
@@ -284,6 +304,13 @@ class ConsoleView extends StatefulWidget {
   /// Start the new version and leave. Only offered once there is one.
   final VoidCallback? onRestart;
   final ValueChanged<String>? onName;
+
+  /// The web page's way out, in the place the desktop has Configuration.
+  final VoidCallback? onLogout;
+
+  /// Drawn after Devices on the main page, for whatever the host of this view
+  /// has to add that the view cannot know about.
+  final Widget? footer;
 
   @override
   State<ConsoleView> createState() => _ConsoleViewState();
@@ -337,15 +364,23 @@ class _ConsoleViewState extends State<ConsoleView> {
       // which is a menu that should not exist — and the app spells this same
       // control as a plain pill: label, Icons.tune, and a Close beside the
       // title to come back (lib/src/ui/shell.dart).
-      trailing: PillButton(
-        label: 'Configuration',
-        icon: Icons.tune,
-        height: 36,
-        onTap: () => setState(() => _settings = true),
-      ),
+      trailing: state.desktop
+          ? PillButton(
+              label: 'Configuration',
+              icon: Icons.tune,
+              height: 36,
+              onTap: () => setState(() => _settings = true),
+            )
+          : PillButton(
+              label: 'Log out',
+              icon: Icons.logout,
+              height: 36,
+              onTap: widget.onLogout,
+            ),
     ),
     _status(),
     _devices(),
+    ?widget.footer,
   ]);
 
   Widget _settingsPage() => _page([
@@ -702,7 +737,7 @@ class _ConsoleViewState extends State<ConsoleView> {
                 '${displayFingerprint(fingerprint)}',
                 style: Ar.bodyStyle(12, color: Ar.dim(0.6), height: 1.5),
               ),
-            if (missing)
+            if (state.desktop && missing)
               Text(
                 'No summareader-sync beside this console or on PATH. Build one '
                 'with scripts/build.sh, or point SUMMAREADER_SYNC_BIN at it.',
@@ -725,21 +760,23 @@ class _ConsoleViewState extends State<ConsoleView> {
             spacing: 10,
             runSpacing: 10,
             children: [
-              PrimaryButton(
-                label: state.running ? 'Stop' : 'Start',
-                icon: state.running
-                    ? Icons.stop_circle_outlined
-                    : Icons.play_arrow_rounded,
-                onTap: missing ? null : widget.onToggle,
-              ),
+              if (state.desktop)
+                PrimaryButton(
+                  label: state.running ? 'Stop' : 'Start',
+                  icon: state.running
+                      ? Icons.stop_circle_outlined
+                      : Icons.play_arrow_rounded,
+                  onTap: missing ? null : widget.onToggle,
+                ),
               // PocketBase's admin interface is the real one, and it is served
               // by the server — so there is nothing to open until it is up.
-              PillButton(
-                label: 'Open dashboard',
-                icon: Icons.open_in_new,
-                height: 40,
-                onTap: state.running ? widget.onDashboard : null,
-              ),
+              if (state.desktop)
+                PillButton(
+                  label: 'Open dashboard',
+                  icon: Icons.open_in_new,
+                  height: 40,
+                  onTap: state.running ? widget.onDashboard : null,
+                ),
               PillButton(
                 label: pairButtonText(state.devices),
                 icon: Icons.qr_code_2,
@@ -776,93 +813,110 @@ class _ConsoleViewState extends State<ConsoleView> {
     // A device whose token was minted without a label. Its id is not a name,
     // but it is what distinguishes it from the others.
     final name = device.label.isEmpty ? device.id : device.label;
-    return Row(
-      children: [
-        KindBadge(
-          icon: device.revoked ? Icons.block : Icons.phone_iphone_outlined,
-          background: device.revoked ? Ar.neutral300 : Ar.accent2200,
-          foreground: device.revoked ? Ar.dim(0.5) : Ar.accent2800,
-        ),
-        const SizedBox(width: 12),
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(name, style: Ar.bodyStyle(14, weight: FontWeight.w600)),
-              // Received, from the server's side, because this is the
-              // server's window. The count is what this device *appended* —
-              // `overview.go` counts the entries carrying its id — so the
-              // direction is device to server either way; only the side the
-              // sentence is spoken from has changed. Do not "correct" this to
-              // the device having received them, which is the one reading it
-              // does not mean.
-              //
-              // The time beside it is when the device last spoke, not when it
-              // last changed anything: a device that syncs and appends nothing
-              // shows a fresh time against a count that does not move, which
-              // is how "nothing to say" is told apart from "not getting
-              // through".
+    final info = [
+      KindBadge(
+        icon: device.revoked ? Icons.block : Icons.phone_iphone_outlined,
+        background: device.revoked ? Ar.neutral300 : Ar.accent2200,
+        foreground: device.revoked ? Ar.dim(0.5) : Ar.accent2800,
+      ),
+      const SizedBox(width: 12),
+      Expanded(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(name, style: Ar.bodyStyle(14, weight: FontWeight.w600)),
+            // Received, from the server's side, because this is the
+            // server's window. The count is what this device *appended* —
+            // `overview.go` counts the entries carrying its id — so the
+            // direction is device to server either way; only the side the
+            // sentence is spoken from has changed. Do not "correct" this to
+            // the device having received them, which is the one reading it
+            // does not mean.
+            //
+            // The time beside it is when the device last spoke, not when it
+            // last changed anything: a device that syncs and appends nothing
+            // shows a fresh time against a count that does not move, which
+            // is how "nothing to say" is told apart from "not getting
+            // through".
+            Text(
+              '${ago(device.lastSeen)} · '
+              '${plural(device.entries, 'entry')} received',
+              style: Ar.bodyStyle(12.5, color: Ar.dim(0.6)),
+            ),
+            // No line at all for a device that has not said, rather than
+            // "unknown": an older app simply has nothing to report.
+            if (device.client.isNotEmpty)
               Text(
-                '${ago(device.lastSeen)} · '
-                '${plural(device.entries, 'entry')} received',
+                device.client,
                 style: Ar.bodyStyle(12.5, color: Ar.dim(0.6)),
               ),
-              // No line at all for a device that has not said, rather than
-              // "unknown": an older app simply has nothing to report.
-              if (device.client.isNotEmpty)
-                Text(
-                  device.client,
-                  style: Ar.bodyStyle(12.5, color: Ar.dim(0.6)),
-                ),
-            ],
-          ),
+          ],
         ),
-        // A stopped device keeps its row and its name. Resume is the other
-        // half of Stop, which had none: stopping was one-way in the window
-        // though never in the data.
-        if (device.revoked) ...[
-          Tag(
-            label: 'stopped',
-            background: Ar.neutral300,
-            foreground: Ar.dim(0.7),
-          ),
-          const SizedBox(width: 8),
-          PillButton(
-            label: 'Resume',
-            height: 32,
-            onTap: widget.onResume == null
-                ? null
-                : () => widget.onResume!(device),
-          ),
-        ] else ...[
-          PillButton(
-            label: 'Rename',
-            height: 32,
-            onTap: widget.onRename == null
-                ? null
-                : () => widget.onRename!(device),
-          ),
-          const SizedBox(width: 8),
-          PillButton(
-            label: 'Stop',
-            height: 32,
-            onTap: widget.onRevoke == null
-                ? null
-                : () => widget.onRevoke!(device),
-          ),
-        ],
+      ),
+    ];
+    final actions = [
+      // A stopped device keeps its row and its name. Resume is the other
+      // half of Stop, which had none: stopping was one-way in the window
+      // though never in the data.
+      if (device.revoked) ...[
+        Tag(
+          label: 'stopped',
+          background: Ar.neutral300,
+          foreground: Ar.dim(0.7),
+        ),
         const SizedBox(width: 8),
-        // Available whichever state it is in: a device worth forgetting is
-        // usually one that was stopped first.
         PillButton(
-          label: 'Remove',
+          label: 'Resume',
           height: 32,
-          onTap: widget.onRemove == null
+          onTap: widget.onResume == null
               ? null
-              : () => widget.onRemove!(device),
+              : () => widget.onResume!(device),
+        ),
+      ] else ...[
+        PillButton(
+          label: 'Rename',
+          height: 32,
+          onTap: widget.onRename == null
+              ? null
+              : () => widget.onRename!(device),
+        ),
+        const SizedBox(width: 8),
+        PillButton(
+          label: 'Stop',
+          height: 32,
+          onTap: widget.onRevoke == null
+              ? null
+              : () => widget.onRevoke!(device),
         ),
       ],
-    );
+      const SizedBox(width: 8),
+      // Available whichever state it is in: a device worth forgetting is
+      // usually one that was stopped first.
+      PillButton(
+        label: 'Remove',
+        height: 32,
+        onTap: widget.onRemove == null ? null : () => widget.onRemove!(device),
+      ),
+    ];
+    // On a phone the three buttons take the whole width, so they go on a line
+    // of their own under the name rather than squeezing it to nothing.
+    return state.desktop
+        ? Row(children: [...info, ...actions])
+        : Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(children: info),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  for (final action in actions)
+                    if (action is! SizedBox) action,
+                ],
+              ),
+            ],
+          );
   }
 
   Widget _address() {
@@ -1210,4 +1264,58 @@ class _PortFieldState extends State<_PortField> with _CommitsOnLeaving {
     background: Ar.neutral100,
     onSubmitted: submit,
   );
+}
+
+/// How often the console asks the running server for its counts.
+///
+/// Thirty seconds, not the two it used to be. The server computes its counts
+/// at most once a minute (stats.go), so asking more often only re-reads the
+/// same answer, and every action that changes something here refreshes at
+/// once anyway.
+const pollEvery = Duration(seconds: 30);
+
+/// The console's periodic refresh, which runs only while the window can be
+/// seen.
+///
+/// A minimised or hidden window has nobody reading it, and each tick is two
+/// requests to the server and a walk of the data directory. Unfocused but
+/// visible ([AppLifecycleState.inactive]) still polls: a console left open on
+/// a second screen is being watched.
+class Poll {
+  Poll(this.tick, {this.every = pollEvery});
+
+  final void Function() tick;
+  final Duration every;
+  Timer? _timer;
+
+  /// Whether the periodic tick is running.
+  bool get active => _timer != null;
+
+  void start() {
+    _timer?.cancel();
+    _timer = Timer.periodic(every, (_) => tick());
+  }
+
+  void stop() {
+    _timer?.cancel();
+    _timer = null;
+  }
+
+  /// Follows the window: stops when it is hidden, and on coming back refreshes
+  /// once at once, because what is on screen is as old as the time it was
+  /// away.
+  void lifecycle(AppLifecycleState state) {
+    switch (state) {
+      case AppLifecycleState.resumed:
+      case AppLifecycleState.inactive:
+        if (!active) {
+          tick();
+          start();
+        }
+      case AppLifecycleState.hidden:
+      case AppLifecycleState.paused:
+      case AppLifecycleState.detached:
+        stop();
+    }
+  }
 }

@@ -13,7 +13,7 @@ Building any of them is [BUILD.md](BUILD.md).
 - [What the devices hear](#what-the-devices-hear)
 - [Configuration](#configuration)
 - [The desktop console](#the-desktop-console)
-- [Pairing from a browser](#pairing-from-a-browser)
+- [The web page](#the-web-page)
 - [Docker](#docker)
 - [Leaving it running](#leaving-it-running)
 - [Finding it on a local network](#finding-it-on-a-local-network)
@@ -177,7 +177,7 @@ A server with no config file behaves exactly as it did before there was one.
 | `--no-announce` | `SUMMAREADER_NO_ANNOUNCE` | `no_announce` | do not advertise on the local network |
 | `--announce-ip` | `SUMMAREADER_ANNOUNCE_IP` | `announce_ip` | announce this IP instead of the machine's own (behind a load balancer) |
 | `--public-url` | `SUMMAREADER_PUBLIC_URL` | `public_url` | the address a pairing code carries, e.g. `https://sync.example:8099` |
-| — | `SUMMAREADER_PAIR_IDLE_MINUTES` | `pair_idle_minutes` | how long the pairing page stays logged in unused, in minutes; default 60 |
+| — | `SUMMAREADER_PAIR_IDLE_MINUTES` | `pair_idle_minutes` | how long the web page stays logged in unused, in minutes; default 60 |
 | `--insecure-http` | `SUMMAREADER_INSECURE_HTTP` | `insecure_http` | also answer plain HTTP beside HTTPS on the same port, for apps not yet updated; one transition release |
 | `--supervisor-pid` | — | — | stop when that process is gone; the console passes its own pid so a killed window does not leave a server behind |
 | `--config` | `SUMMAREADER_CONFIG` | — | where the file itself is |
@@ -309,27 +309,34 @@ certificate's fingerprint —
 deliberately **no key**, unlike the app's own pairing code. It is what typing
 those things by hand would say, in a form a camera can read.
 
-## Pairing from a browser
+## The web page
 
 A server with no console beside it — in a container, in Kubernetes, on a box
-in a cupboard — draws the same pairing code at `/pair`, and at the bare
-address too:
+in a cupboard — serves the console's own screens at its bare address, built
+for the browser: the server's status and counts, pairing, the device list,
+and **Delete synced data**. `/pair`, the old address, redirects there.
 
 ```
 https://<server>:8099/
-https://<server>:8099/pair
 ```
 
 It is there only when an operator token is set (`SUMMAREADER_OPERATOR_TOKEN`
 or `operator_token`), and that token is the password the page asks for. It is the only thing guarding
-`/pair` and `/operator/*` on the LAN, so make it a long random token
+the page and `/operator/*` on the LAN, so make it a long random token
 (`openssl rand -hex 24`), not a memorable password. The
 page holds nothing until it is typed, and loads nothing from anywhere but
-the server itself. Once typed, the password is kept in that browser, so a
+the server itself: no fonts or engine files from elsewhere, and no service
+worker, so no copy of it outlives the server. Nothing it serves is cached.
+Once typed, the password is kept in that browser, so a
 reload does not ask again, until **Log out** or until the page has gone unused
 for an hour (`SUMMAREADER_PAIR_IDLE_MINUTES` or `pair_idle_minutes`; the
-chart's `operatorToken.idleMinutes`). A tab left open logs itself out when
+chart's `operatorToken.idleMinutes`). A click or a key press is use; the page
+refreshing itself is not. A tab left open logs itself out when
 the hour passes. Use a private window on a machine other people use.
+
+The window's own controls for running the server — start and stop, the
+configuration, the dashboard link — are not on the page: a page served by the
+server cannot start it, and its settings belong to whoever installed it.
 
 **Delete synced data**, at the bottom of the page, empties the library on the
 server — every entry and picture — after you type `delete`. It is the same
@@ -338,13 +345,13 @@ and the operator token): devices stay paired, keep their own copies, and are
 told the library was emptied by "the server page". A device that still syncs
 uploads its library again, so it starts the server's copy over rather than
 making the data go away; turn sync off on a device whose copy should not come
-back. To remove the devices too, remove them in the table. When the rows are gone the server compacts its database (`VACUUM`, then trims the write-ahead log), so the space goes back to the disk rather than staying in the file for reuse; the page says *Compacting the database…* meanwhile, and uploads stay refused until it ends. The browser warns once about the
+back. To remove the devices too, remove them in the list. When the rows are gone the server compacts its database (`VACUUM`, then trims the write-ahead log), so the space goes back to the disk rather than staying in the file for reuse; the page says *Compacting the database…* meanwhile, and uploads stay refused until it ends. The browser warns once about the
 certificate: compare the fingerprint the page shows with the one in the
 server log before going on.
 
 The deletion runs on the server, a few thousand rows at a time, and the page
-shows how far it has got ("Deleted N of M entries, K of L pictures"); a reload
-picks the bar up again, and a second press while it runs starts nothing
+shows how far it has got; a reload
+picks the progress up again, and a second press while it runs starts nothing
 (`GET /operator/wipe` gives the same figures, on the same token). Uploads to a
 library being emptied are refused with 503 and the app sends them on its next
 sync. If the server stops halfway, the library is left partly emptied, with no
@@ -352,22 +359,31 @@ receipt and its old counter: delete again to finish it.
 
 The page is off while `--insecure-http` is on. It answers only over TLS, so the
 token is never typed into a page that might have arrived in the clear, and
-under `--insecure-http` the server cannot tell the two apart.
+under `--insecure-http` the server cannot tell the two apart. With no token, or
+over plain HTTP, `/`, `/pair` and every file of the page answer 404.
 
 With no library yet the button is **Create first device**, which makes the
 library and its first device; with one it is **Add a device**, a token into
-that library. With more than one the page refuses and the console is the way
-in, so a second library can never be made from here. Either way it shows the
-code, the fingerprint, and the payload as text — a live device token, shown
+that library. A new device is named "A new device"; rename it in the list.
+With more than one library the server refuses and the console is the way
+in, so a second library can never be made from here. Either way the page shows
+the code and the fingerprint — a live device token, shown
 once. Like the console's, the code carries no key: a device that has never
 seen this library still joins by scanning a code in SummaReader.
+
+A server built without the page (`scripts/build-web.sh` was not run before
+`go build`) serves a short note at `/` instead. Without the page, a library's
+first device is paired with `summareader-sync first-device` and later ones with
+a code from an app that is already paired; devices are managed with
+`summareader-sync devices` or the desktop console.
 
 The address in the code is `--public-url` when set, trimmed of a trailing
 `/`, and otherwise the address the browser used to reach the page. Behind a
 load balancer or a port forward that may not be one the phone can reach, so
 set `--public-url` there.
 
-The page calls two routes, which a script can call as well:
+The page calls these routes, which a script can call as well;
+`GET /operator/devices` gives the overview's counts and the device rows:
 
 ```sh
 curl -k https://127.0.0.1:8099/operator/pairing -H "Authorization: Bearer <operator-token>"
@@ -498,8 +514,8 @@ helm install sync helm/summareader-sync \
 | `service.hostname` | `summareader-sync` | DNS name for k8s-gateway (`coredns.io/hostname`) |
 | `publicURL` | empty | `SUMMAREADER_PUBLIC_URL`: the address a pairing QR carries; empty falls back to the request's `Host`; required with `tls.certManager` |
 | `name` | empty | `SUMMAREADER_NAME`: the name devices discover; empty leaves PocketBase's default, "Acme" |
-| `operatorToken.secretName` | required | Secret, key `operator-token`: the [`/pair` password](#pairing-from-a-browser) |
-| `operatorToken.idleMinutes` | `60` | `SUMMAREADER_PAIR_IDLE_MINUTES`: minutes the pairing page stays logged in unused |
+| `operatorToken.secretName` | required | Secret, key `operator-token`: the [web page's password](#the-web-page) |
+| `operatorToken.idleMinutes` | `60` | `SUMMAREADER_PAIR_IDLE_MINUTES`: minutes the web page stays logged in unused |
 | `alerts.enabled` | `false` | a PrometheusRule, `SummaReaderSyncDiskFilling`: a warning when the database's filesystem is fuller than `alerts.diskUsedRatio` (`0.9`) for `alerts.for` (`10m`). Needs the Prometheus Operator and a scrape of `/metrics`; `alerts.labels` adds labels for a `ruleSelector`. With it, unless `alerts.picturesMissing` is `false`, `SummaReaderSyncPicturesMissing`, a warning when the server drops picture rows whose file is gone, and `SummaReaderSyncPicturesHeld`, critical, when it kept them because too many were at once |
 | `metricsToken.secretName` | empty | Secret, key `metrics-token`; empty leaves `/metrics` off |
 | `persistence.size`, `.storageClass` | `5Gi`, cluster default | the data volume, kept on uninstall: the database and, under `blobs/`, the pictures. Pictures are most of it: one library of 90,000 articles holds about 1.5 GB of them. Raising it grows a bound volume in place where the storage class allows expansion; it cannot be lowered |
@@ -532,7 +548,7 @@ LoadBalancer IP. Other routers are in the
 [README](README.md#server-and-devices-on-different-networks).
 
 **A public certificate.** The server's own certificate is self-signed, so a
-browser warns once at `/pair` and every device pins its fingerprint. With a
+browser warns once at the web page and every device pins its fingerprint. With a
 certificate from a public authority neither is needed: the browser shows a
 padlock, and a pairing code carries no fingerprint, because the device checks
 the certificate the way a browser does. The server takes two settings, a
@@ -558,7 +574,7 @@ The chart adds a `Certificate` for the host in `publicURL`, mounts the Secret
 read-only at `/tls` and sets the two variables. The host must resolve to the
 server's address (`service.loadBalancerIP`) for the devices and the browser;
 DNS-01 issues for a name nobody outside the network can reach, so the server
-need not be public. A bare Ingress for `/pair` is gone: the page is served by
+need not be public. A bare Ingress for the pairing page is gone: the page is served by
 the server itself, at the one address.
 
 SummaReader 0.151.0 or later drops a stored pin when the address it was paired
@@ -567,9 +583,9 @@ name, so devices already paired follow the server onto the public certificate
 without a new code. A device stored by a private IP address cannot get that
 trust, keeps asking about the fingerprint, and needs a new pairing code.
 
-**First device.** Open `https://<address>/pair`, type the operator token
+**First device.** Open `https://<address>/`, type the operator token
 and press *Create first device*; scan the QR from the app. See
-[Pairing from a browser](#pairing-from-a-browser).
+[The web page](#the-web-page).
 
 ## Administration
 

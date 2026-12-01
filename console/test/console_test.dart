@@ -7,15 +7,16 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 import 'package:summareader_ui/summareader_ui.dart';
-import 'package:summareader_sync_console/src/addresses.dart';
+import 'package:summareader_sync_console/screens/addresses.dart';
+import 'package:summareader_sync_console/src/lan.dart';
 import 'package:summareader_sync_console/src/config.dart';
 import 'package:summareader_sync_console/src/console_screen.dart';
-import 'package:summareader_sync_console/src/console_view.dart';
-import 'package:summareader_sync_console/src/updates.dart';
+import 'package:summareader_sync_console/screens/console_view.dart';
 import 'package:summareader_sync_console/src/first_run.dart';
-import 'package:summareader_sync_console/src/format.dart';
-import 'package:summareader_sync_console/src/pairing.dart';
-import 'package:summareader_sync_console/src/pairing_dialogs.dart';
+import 'package:summareader_sync_console/screens/format.dart';
+import 'package:summareader_sync_console/screens/pairing.dart';
+import 'package:summareader_sync_console/screens/pairing_dialogs.dart';
+import 'package:summareader_sync_console/screens/api.dart';
 import 'package:summareader_sync_console/src/server.dart';
 import 'package:summareader_sync_console/src/service.dart';
 
@@ -318,6 +319,28 @@ void main() {
     // An address someone chose is left alone: they know where they put it.
     expect(reachableUrl('192.168.1.24:8099', lan), 'http://192.168.1.24:8099');
     expect(reachableUrl('sync.example:8099', lan), 'http://sync.example:8099');
+
+    // Loopback is the whole 127/8 block and ::1, not just 127.0.0.1.
+    expect(reachableUrl('127.5.0.1:8099', lan), 'http://${lan.first.ip}:8099');
+    expect(reachableUrl('[::1]:8099', lan), 'http://${lan.first.ip}:8099');
+    // A hostname is kept as it is, even one that would resolve to loopback.
+    expect(pairingHosts('localhost:8099', lan).first.ip, 'localhost');
+  });
+
+  // The browser has no resolver, so these read literal addresses only.
+  test('loopback and unspecified hosts are told apart by literal', () {
+    for (final h in ['127.0.0.1', '127.5.0.1', '::1']) {
+      expect(isLoopbackHost(h), isTrue, reason: h);
+      expect(isUnspecifiedHost(h), isFalse, reason: h);
+    }
+    for (final h in ['0.0.0.0', '::']) {
+      expect(isUnspecifiedHost(h), isTrue, reason: h);
+      expect(isLoopbackHost(h), isFalse, reason: h);
+    }
+    for (final h in ['localhost', 'sync.example', '192.168.1.24']) {
+      expect(isLoopbackHost(h), isFalse, reason: h);
+      expect(isUnspecifiedHost(h), isFalse, reason: h);
+    }
   });
 
   // An address someone typed is a decision, and the dialog opens on it rather

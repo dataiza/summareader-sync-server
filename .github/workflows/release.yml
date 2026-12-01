@@ -144,6 +144,12 @@ jobs:
           # build without it is fast.
           cache: false
 
+      # The server embeds the operator's web page, which Flutter builds.
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
+        with:
+          flutter-version: '3.47.0'
+          channel: stable
+
       - name: Build and package
         # The packaging is a script in the repository rather than steps here,
         # so it can be run — and got wrong — on a desktop rather than on a tag.

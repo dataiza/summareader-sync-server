@@ -17,12 +17,10 @@ dependencies:
   qr_flutter: ^4.1.0
   url_launcher: ^6.3.2
 
-  # For the update check only. The rest of this console talks to its own
-  # server with dart:io's HttpClient, which is fine for a loopback request
-  # nobody needs to fake — but an update check has to be testable without the
-  # network, and package:http/testing's MockClient is what the MCP console's
-  # equivalent is already tested with. One dependency, two identical
-  # implementations.
+  # The client for the server as well as for the update check. The desktop
+  # wraps an IOClient around its pinned HttpClient, so the certificate pin
+  # stays, and the same ServerApi can take a browser's client in a web build.
+  # MockClient from package:http/testing keeps both testable without a network.
   http: ^1.2.0
 
   # SHA-256 of the server's certificate, which is what this console pins its
@@ -34,9 +32,16 @@ dependencies:
   # Dart's own libraries have no signature scheme; the same major as the app's.
   cryptography: ^2.9.0
 
+  # The browser's own storage, for the web page's kept password, which only
+  # lib/main_web.dart reads. Already in the lock through url_launcher; named
+  # here because code that imports a package must depend on it.
+  web: ^1.1.0
+
 dev_dependencies:
   flutter_test:
     sdk: flutter
+  # The clock a test of a server that stops talking runs on.
+  fake_async: ^1.3.3
   flutter_lints: ^6.0.0
 
 flutter:

@@ -15,7 +15,7 @@ service:
   annotations: {}  # extra Service annotations
 
 # A public certificate from cert-manager, for the server itself. Devices then trust it without a pin, and a browser
-# shows no warning at /pair. Needs publicURL: the certificate is issued for its host, and that host must resolve
+# shows no warning at the web page. Needs publicURL: the certificate is issued for its host, and that host must resolve
 # to the server's address (service.loadBalancerIP) for the devices and the browser.
 tls:
   certManager:
@@ -28,8 +28,8 @@ publicURL: ""  # the address a pairing QR carries, e.g. https://summareader-sync
 name: ""  # SUMMAREADER_NAME, what devices discover; empty leaves PocketBase's default, "Acme"
 
 operatorToken:
-  secretName: ""  # required, an existing Secret with key operator-token; the chart never creates one. It is the /pair password.
-  idleMinutes: 60  # the pairing page stays logged in across reloads until Log out or this long unused
+  secretName: ""  # required, an existing Secret with key operator-token; the chart never creates one. It is the web page's password.
+  idleMinutes: 60  # the web page stays logged in across reloads until Log out or this long unused
 
 alerts:
   enabled: false  # a PrometheusRule; needs the Prometheus Operator and a scrape of /metrics

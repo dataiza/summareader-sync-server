@@ -10,4 +10,16 @@
 !go.sum
 !*.go
 # Embedded into the binary with go:embed; a build without it does not compile.
-!pairpage.html
+# Only the committed placeholder, so a page built on the host cannot reach the
+# image; the web stage makes the real one.
+!webui/placeholder.html
+!webui/.gitignore
+# The web page is built from these inside the image.
+!console/pubspec.yaml
+!console/pubspec.lock
+!console/analysis_options.yaml
+!console/lib
+!console/web
+!console/assets
+!console/packages
+!scripts/build-web.sh

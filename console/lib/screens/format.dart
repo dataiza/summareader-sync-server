@@ -31,3 +31,12 @@ String clock(DateTime when) {
   String two(int n) => n.toString().padLeft(2, '0');
   return '${two(local.hour)}:${two(local.minute)}';
 }
+
+/// The same value for a person to compare against what a device shows: upper
+/// case, in pairs.
+String displayFingerprint(String fingerprint) {
+  final upper = fingerprint.toUpperCase();
+  return [
+    for (var i = 0; i + 1 < upper.length; i += 2) upper.substring(i, i + 2),
+  ].join(':');
+}

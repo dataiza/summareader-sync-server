@@ -79,3 +79,17 @@ jobs:
       - name: Test
         working-directory: console
         run: flutter test --exclude-tags golden
+
+      # The page the server embeds, built for real and checked by the Go
+      # tests that read the bundle. The Go job above stays Flutter-free and
+      # runs against the placeholder.
+      - name: Web page
+        run: scripts/build-web.sh
+
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version: '1.26'
+          cache: false
+
+      - name: Server serves the web page
+        run: go test -run 'TestTheEmbeddedBundleClaimsNoAPIRoute|TestWebPage' ./...

@@ -183,9 +183,9 @@ func TestTheLockdownIsIdempotent(t *testing.T) {
 	}
 }
 
-// The bare address opens the pairing page, and only the bare address: an
-// unknown path stays a 404 rather than drawing the page.
-func TestTheRootIsThePairingPage(t *testing.T) {
+// The bare address opens the web page, and only the bare address: an unknown
+// path stays a 404 rather than drawing the page.
+func TestTheRootIsTheWebPage(t *testing.T) {
 	app, _ := newTestApp(t)
 	t.Setenv("SUMMAREADER_OPERATOR_TOKEN", "op")
 	mux := builtinsMux(t, app)
@@ -197,10 +197,8 @@ func TestTheRootIsThePairingPage(t *testing.T) {
 		mux.ServeHTTP(recorder, request)
 		return recorder
 	}
-	for _, path := range []string{"/", "/pair"} {
-		if r := get(path); r.Code != http.StatusOK || !strings.Contains(r.Body.String(), "<html") {
-			t.Fatalf("%s answered %d without the page", path, r.Code)
-		}
+	if r := get("/"); r.Code != http.StatusOK || !strings.Contains(r.Body.String(), "<html") {
+		t.Fatalf("/ answered %d without the page", r.Code)
 	}
 	if r := get("/no-such-page"); r.Code != http.StatusNotFound {
 		t.Fatalf("an unknown path answered %d, want 404", r.Code)

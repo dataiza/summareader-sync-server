@@ -17,5 +17,12 @@ It runs the server as a child process, with the same argv the systemd unit's
 `ExecStart` holds, and reads the counts off that process's `/metrics` and
 `/overview` — never by opening the database beside it.
 
+`lib/screens/` holds what the window draws and the HTTP client it talks to the
+server through, and nothing in it may import `dart:io`, `dart:ffi`,
+`dart:isolate` or anything in `lib/src/`, because the same screens are
+compiled for the browser. `lib/src/` is the desktop shell: processes, files,
+sockets, systemd and the updater. `test/screens_are_web_safe_test.dart` holds
+the line.
+
 The look comes from `packages/summareader_ui`, which is a copy of the app's
 package rather than a dependency. See `VENDORED.md` there.

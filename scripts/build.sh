@@ -31,6 +31,16 @@ if [ "$what" = all ] || [ "$what" = --headless ]; then
   # and nothing else — debug symbols in something nobody attaches a debugger to.
   flags=(-trimpath -ldflags=-s\ -w)
 
+  # The server embeds the operator's web page, which Flutter builds. Without a
+  # toolchain the binaries still work and carry the placeholder page.
+  if command -v flutter >/dev/null; then
+    scripts/build-web.sh
+  else
+    # Emptied, so a page built earlier is not embedded under this message.
+    find webui -mindepth 1 -maxdepth 1 ! -name placeholder.html ! -name .gitignore -exec rm -rf {} +
+    echo "No Flutter toolchain: the binaries carry the placeholder page at /."
+  fi
+
   echo "The server, for every platform:"
   for target in linux/amd64 linux/arm64 windows/amd64 darwin/arm64 darwin/amd64; do
     os="${target%%/*}"

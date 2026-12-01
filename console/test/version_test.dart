@@ -1,6 +1,6 @@
 import 'dart:io';
 
-import 'package:summareader_sync_console/src/version.dart';
+import 'package:summareader_sync_console/screens/version.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 /// The number the window shows, against the one the release is named after.

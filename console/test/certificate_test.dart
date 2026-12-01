@@ -2,7 +2,8 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:summareader_sync_console/src/pairing.dart';
+import 'package:summareader_sync_console/screens/format.dart';
+import 'package:summareader_sync_console/screens/pairing.dart';
 import 'package:summareader_sync_console/src/server.dart';
 import 'package:summareader_sync_console/src/service.dart';
 
