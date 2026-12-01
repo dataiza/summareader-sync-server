@@ -143,7 +143,11 @@ class ConsoleState {
     if (desktop && serverBinary == null) return 'No server binary found';
     if (desktop && !running) return 'Stopped';
     // Who is running it is the badge beside this line, not more words in it.
-    return 'Running on ${fingerprint == null ? 'http' : 'https'}://$addr';
+    // The web page is served over TLS and nothing else, so it is https there
+    // even when an authority signed the certificate and there is no
+    // fingerprint to show.
+    final secure = fingerprint != null || !desktop;
+    return 'Running on ${secure ? 'https' : 'http'}://$addr';
   }
 
   /// The same state with a different message, or none. One-line copiers

@@ -40,6 +40,18 @@ void main() {
     expect(find.text('Running on https://sync.example:8099'), findsOneWidget);
   });
 
+  test('the web page says https without a fingerprint', () {
+    // An authority signed the certificate, so there is nothing to compare,
+    // but the page is still only ever served over TLS.
+    final state = ConsoleState(
+      dir: '',
+      addr: 'sync.example',
+      running: true,
+      desktop: false,
+    );
+    expect(state.statusLine, 'Running on https://sync.example');
+  });
+
   testWidgets('Log out calls back', (tester) async {
     var count = 0;
     await _show(tester, _web(), onLogout: () => count++);

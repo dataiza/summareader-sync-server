@@ -42,13 +42,19 @@ Future<void> askRename(
               PillButton(
                 label: 'Rename',
                 onTap: () async {
+                  final route = ModalRoute.of(context);
                   final failed = await rename(controller.text.trim());
                   if (failed == null) {
-                    if (context.mounted) Navigator.of(context).pop();
+                    // Only while still on top: the web page closes every
+                    // dialog itself when a 401 signs it out, and a second
+                    // pop would take the page away.
+                    if (context.mounted && (route?.isCurrent ?? false)) {
+                      Navigator.of(context).pop();
+                    }
                     await done();
                     return;
                   }
-                  setInner(() => problem = failed);
+                  if (context.mounted) setInner(() => problem = failed);
                 },
               ),
             ],
@@ -89,9 +95,14 @@ Future<void> askRevoke(
               PillButton(
                 label: 'Stop it',
                 onTap: () async {
-                  final navigator = Navigator.of(dialogContext);
+                  final route = ModalRoute.of(dialogContext);
                   await revoke();
-                  navigator.pop();
+                  // Only while still on top: the web page closes every
+                  // dialog itself when a 401 signs it out, and a second
+                  // pop would take the page away.
+                  if (dialogContext.mounted && (route?.isCurrent ?? false)) {
+                    Navigator.of(dialogContext).pop();
+                  }
                   await done();
                 },
               ),
@@ -136,9 +147,14 @@ Future<void> askRemove(
               PillButton(
                 label: 'Forget it',
                 onTap: () async {
-                  final navigator = Navigator.of(dialogContext);
+                  final route = ModalRoute.of(dialogContext);
                   await remove();
-                  navigator.pop();
+                  // Only while still on top: the web page closes every
+                  // dialog itself when a 401 signs it out, and a second
+                  // pop would take the page away.
+                  if (dialogContext.mounted && (route?.isCurrent ?? false)) {
+                    Navigator.of(dialogContext).pop();
+                  }
                   await done();
                 },
               ),

@@ -34,6 +34,10 @@ class Session {
       }
     } on FormatException {
       // Falls through to no session.
+    } on RangeError {
+      // A time outside what DateTime can hold; no session either.
+    } on UnsupportedError {
+      // A number too large to be a whole one, such as 1e999; likewise.
     }
     return null;
   }

@@ -44,8 +44,11 @@ class _Server {
 
   final posts = <(String, Object?)>[];
 
+  /// The operator token; changing it makes every later request a 401.
+  String password = 'good';
+
   late final http.Client client = MockClient((request) async {
-    if (request.headers['Authorization'] != 'Bearer good') {
+    if (request.headers['Authorization'] != 'Bearer $password') {
       return http.Response('{"error":"unauthorized"}', 401);
     }
     final path = request.url.path;
@@ -222,6 +225,40 @@ void main() {
     h.clock = _t.add(const Duration(minutes: 1));
     await tester.tap(find.text('Devices'));
     expect(Session.decode(h.saves.last)!.last, h.clock);
+  });
+
+  testWidgets('a 401 behind Stop it logs out and leaves the login card', (
+    tester,
+  ) async {
+    final server = _Server();
+    final h = await _open(tester, server: server);
+    await _login(tester, 'good');
+    await tester.tap(find.text('Stop').first);
+    await tester.pump(const Duration(milliseconds: 300));
+    // The token was changed while the dialog was open.
+    server.password = 'changed';
+    await tester.tap(find.text('Stop it'));
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.text('Continue'), findsOneWidget);
+    expect(h.saves.last, isNull);
+  });
+
+  testWidgets('a 401 behind Forget it logs out and leaves the login card', (
+    tester,
+  ) async {
+    final server = _Server();
+    final h = await _open(tester, server: server);
+    await _login(tester, 'good');
+    await tester.tap(find.text('Remove').first);
+    await tester.pump(const Duration(milliseconds: 300));
+    // The token was changed while the dialog was open.
+    server.password = 'changed';
+    await tester.tap(find.text('Forget it'));
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.text('Continue'), findsOneWidget);
+    expect(h.saves.last, isNull);
   });
 
   testWidgets('idle logout happens with the tab open', (tester) async {

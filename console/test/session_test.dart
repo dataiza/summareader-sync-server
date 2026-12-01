@@ -22,5 +22,7 @@ void main() {
     expect(Session.decode('{'), isNull);
     expect(Session.decode('{"password":""}'), isNull);
     expect(Session.decode(null), isNull);
+    expect(Session.decode('{"password":"p","idleMs":1,"last":9e18}'), isNull);
+    expect(Session.decode('{"password":"p","idleMs":1e999,"last":1}'), isNull);
   });
 }
