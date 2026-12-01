@@ -116,11 +116,12 @@ Future<void> migrateOldUnit(
   required String exe,
   required ServiceCli cli,
 }) {
-  final dir = unitFlag(unit, '--dir');
   saveConfig(configDir, {
     for (final (key, value) in [
       ('http', unitFlag(unit, '--http')),
-      ('dir', dir == configDir ? '' : dir),
+      // Written even when it is [configDir]: the new unit runs only
+      // `--config`, and a file with no `dir` is the default library.
+      ('dir', unitFlag(unit, '--dir')),
       ('operator_token', unitEnv(unit, operatorEnv)),
       ('metrics_token', unitEnv(unit, metricsEnv)),
     ])

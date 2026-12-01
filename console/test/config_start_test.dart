@@ -62,8 +62,24 @@ void main() {
     expect(written['http'], '0.0.0.0:9000');
     expect(written['operator_token'], 'kept');
     expect(written['metrics_token'], 'm');
-    // The data directory is the config's own, so there is nothing to say.
-    expect(written.containsKey('dir'), isFalse);
+    // Said even when it is the config's own directory: the server reads a
+    // file with no `dir` as the default library, not the file's directory.
+    expect(written['dir'], dir.path);
+  });
+
+  // A window started with --dir=X keeps its file and its library in X. The
+  // server it starts is handed only --config, so without the key it opened
+  // the default library instead.
+  test('a window started with --dir names that directory in the file', () {
+    final x = '${dir.path}/x';
+    final dirs = resolveDirs(['--dir=$x'], {'HOME': '${dir.path}/home'});
+    ensureConfig(
+      dirs.config,
+      addr: '127.0.0.1:8099',
+      dataDir: dirs.data,
+      tokens: const Tokens(metrics: 'm', operator: 'o'),
+    );
+    expect(readConfig(x)['dir'], x);
   });
 
   test('the tokens are no longer handed over in the environment', () {

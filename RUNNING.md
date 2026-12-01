@@ -213,8 +213,9 @@ different values: a metrics token for its status pane and an operator token for
 the device controls, so a metrics token handed to a scraper cannot enrol or
 remove a device. The operator token is also the [web page](#the-web-page)'s
 password. Before it starts a server — its own or the unit's — the console
-writes whatever of `http`, `dir` (only when the database is somewhere else than
-the file), `operator_token` and `metrics_token` the file does not already say,
+writes whatever of `http`, `dir` (also when the database is beside the file: a
+server handed only `--config` reads a file without `dir` as the default
+library), `operator_token` and `metrics_token` the file does not already say,
 and then starts the server with `serve --config=<this file>` and nothing else:
 no address or directory flag, and no token in the process's environment or in
 the unit (a `docker compose` unit still passes them as variables, since the

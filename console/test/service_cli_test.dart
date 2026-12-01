@@ -132,6 +132,17 @@ void main() {
       ]);
     });
 
+    // A unit whose --dir is the config's own directory still says so: the
+    // server reads a file with no `dir` as the default library. And a stale
+    // key from before is replaced by what the unit ran.
+    test('the unit\'s --dir is written even beside the file', () async {
+      saveConfig(dir.path, {'dir': '/stale'});
+      final here =
+          'ExecStart=/x serve --http=127.0.0.1:8099 --dir=${dir.path}\n';
+      await migrateOldUnit(here, configDir: dir.path, exe: '/x', cli: cli);
+      expect(readConfig(dir.path)['dir'], dir.path);
+    });
+
     test('the tokens it carried beat the file, as they did', () async {
       saveConfig(dir.path, {'operator_token': 'never-used'});
       await migrateOldUnit(old, configDir: dir.path, exe: '/x', cli: cli);
