@@ -241,6 +241,8 @@ func truthy(v string) bool {
 // to hand-edit this file is to change something by hand, and a typo answered
 // by overwriting the file is the operator's settings gone.
 //
+// A nil value removes its key, which is how a setting is cleared.
+//
 // Temporary file and rename, so a full disk or a crash mid-write leaves the
 // old file intact rather than a truncated one.
 func saveConfig(path string, updates map[string]any) error {
@@ -256,7 +258,11 @@ func saveConfig(path string, updates map[string]any) error {
 	}
 
 	for key, value := range updates {
-		values[key] = value
+		if value == nil {
+			delete(values, key)
+		} else {
+			values[key] = value
+		}
 	}
 
 	encoded, err := json.MarshalIndent(values, "", "  ")

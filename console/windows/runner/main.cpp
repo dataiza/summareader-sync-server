@@ -13,6 +13,21 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
     CreateAndAttachConsole();
   }
 
+  // One console at a time. A second launch brings the first one's window
+  // back, also from the tray where it may be hidden, and goes away again: two
+  // consoles would be two servers on one address and one library. The handle
+  // is left open, so the name lasts as long as this process.
+  ::CreateMutexW(nullptr, FALSE, L"Local\\SummaReaderSyncConsole");
+  if (::GetLastError() == ERROR_ALREADY_EXISTS) {
+    HWND first = ::FindWindowW(L"FLUTTER_RUNNER_WIN32_WINDOW",
+                               L"summareader_sync_console");
+    if (first != nullptr) {
+      ::ShowWindow(first, SW_RESTORE);
+      ::SetForegroundWindow(first);
+    }
+    return EXIT_SUCCESS;
+  }
+
   // Initialize COM, so that it is available for use in the library and/or
   // plugins.
   ::CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);

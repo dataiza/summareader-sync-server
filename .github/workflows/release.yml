@@ -184,7 +184,7 @@ jobs:
           - os: linux
             runner: ubuntu-latest
           # Hosted, because this repository is public and so pays nothing for
-          # it; the runner carries Visual Studio's C++ tools and 7-Zip.
+          # it; the runner carries Visual Studio's C++ tools.
           - os: windows
             runner: windows-latest
     steps:
@@ -220,8 +220,20 @@ jobs:
           # imagemagick for the one icon size the macOS ladder does not carry.
           # The build skips it rather than failing when absent, so this is what
           # keeps a *released* image from quietly losing its 48.
+          # libx11-dev and libxi-dev for the tray and window plugins' native
+          # library. Their tray icon speaks D-Bus itself, so no indicator
+          # library is linked or bundled.
           sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev \
-            imagemagick
+            libx11-dev libxi-dev imagemagick
+
+      - name: Inno Setup
+        # The hosted Windows runner usually has it; a self-hosted one may not.
+        if: matrix.os == 'windows'
+        shell: bash
+        run: |
+          if ! command -v ISCC.exe >/dev/null && [ ! -e "/c/Program Files (x86)/Inno Setup 6/ISCC.exe" ]; then
+            choco install innosetup -y
+          fi
 
       - name: Build and package
         # bash on Windows too: the script is the same on every host.
@@ -666,7 +678,7 @@ jobs:
           # missing it would quietly send everyone back to unpacking tarballs.
           # The checksum list and its signature too: without them every
           # console refuses the update (card 719).
-          for want in headless-linux-amd64 console-linux-x64 console-windows-x64 .AppImage \
+          for want in headless-linux-amd64 console-linux-x64 console-windows-x64-setup.exe .AppImage \
             'SHA256SUMS$' 'SHA256SUMS\.sig$'; do
             echo "$assets" | grep -q "$want" || {
               echo "::error::nothing matching $want was uploaded"

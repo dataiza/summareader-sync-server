@@ -133,7 +133,6 @@ headless)
       # container; shipping an installer that cannot work would be worse than
       # shipping none, and the README must not describe one either.
       cp scripts/install.sh "$dir/"
-      cp "scripts/$name.service" "$dir/"
       cat scripts/release/README.systemd.md >>"$dir/README.md"
     fi
     cat scripts/release/README.tail.md >>"$dir/README.md"
@@ -201,8 +200,16 @@ console)
       cp "/c/Windows/System32/$dll" "$dir/"
     done
     cp LICENSE CHANGELOG.md "$dir/"
-    # 7-Zip, because the runner has it and Git's bash has no zip.
-    7z a -tzip -bso0 "$out/$name-console-windows-x64.zip" "./$dir"
+    # Inno Setup's compiler, which release.yml installs when the runner lacks
+    # it. The staging directory is the installer's whole content; the
+    # installer replaces the zip. The windows path of the compiler is looked
+    # up when it is not on PATH, as chocolatey does not always put it there.
+    iscc="$(command -v ISCC.exe || true)"
+    [ -n "$iscc" ] || iscc="/c/Program Files (x86)/Inno Setup 6/ISCC.exe"
+    [ -e "$iscc" ] || { echo "No Inno Setup (choco install innosetup -y)" >&2; exit 1; }
+    # MSYS_NO_PATHCONV: Git's bash would turn /D... into a path.
+    MSYS_NO_PATHCONV=1 "$iscc" "/DAppVersion=$version" "/DSourceDir=$(cygpath -w "$PWD/$dir")" \
+      "/DOutDir=$(cygpath -w "$PWD/$out")" dist/windows/summareader-sync.iss
     rm -rf "$dir"
     ;;
   macos)

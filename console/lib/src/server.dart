@@ -8,7 +8,10 @@ import 'package:http/io_client.dart';
 
 import '../screens/api.dart';
 import '../screens/addresses.dart' show splitBind;
+import 'config.dart';
 import 'service.dart';
+import 'service_cli.dart';
+import 'system_service.dart';
 
 /// The server's certificate, beside its database. The server makes it on its
 /// first start; see tls.go. Card 713.
@@ -104,8 +107,8 @@ String? serverOnPath() {
   return null;
 }
 
-/// The server the console supervises, as a child process — or, when a unit is
-/// installed, as something systemd owns and this only asks about.
+/// The server the console supervises, as a child process — or, when a service
+/// is installed, as something the system owns and this only asks about.
 ///
 /// A child process rather than something embedded, so the console's own crash
 /// cannot take the server down with it, and so the desktop path runs exactly
@@ -118,13 +121,30 @@ class SyncServer {
     required this.dir,
     required this.tokens,
     required this.addr,
+    String? configDir,
+    this.httpFlag = false,
+    this.cli,
     bool Function()? managedBy,
-  }) : _managedBy = managedBy ?? serviceInstalled;
+  }) : configDir = configDir ?? dir {
+    _managedBy =
+        managedBy ?? () => serviceInstalled() || (service?.installed ?? false);
+  }
 
   /// Null when no server binary could be found on this machine.
   final String? exe;
   final String dir;
-  final Tokens tokens;
+
+  /// Where the config file the server is started from is. See `Dirs`.
+  final String configDir;
+
+  /// Whether the window was started with `--http`. A flag somebody typed stays
+  /// a flag: the child is handed [addr] the same way, rather than having it
+  /// written over the file's own `http`. A unit never gets it.
+  final bool httpFlag;
+
+  /// What this window asks the server with. Taken from the config file at
+  /// every start, and replaced when the web page password is changed.
+  Tokens tokens;
 
   /// The address the server binds to. It moves while the console is open —
   /// changing it is a stop, a rebind and a start, because a listening socket
@@ -134,32 +154,89 @@ class SyncServer {
   Process? _child;
   bool _childRunning = false;
 
-  /// How the question "is a unit installed" is asked. Injectable only so a
-  /// test can put a unit somewhere other than the developer's own systemd
-  /// directory; nothing in the app passes it.
-  final bool Function() _managedBy;
+  /// The server's `service` command, run from [exe]. Null with no binary, and
+  /// in a test that does not want the developer's own service asked about.
+  final ServiceCli? cli;
 
-  /// True when a systemd unit exists, which makes that unit the owner of the
-  /// server and this console a remote control for it. Never both.
+  /// The user service as [cli] last described it, asked afresh by [running].
+  ServiceStatus? service;
+
+  /// True when a system service runs the server. The window is then a remote
+  /// control for it: it never starts or stops it, and asks it everything over
+  /// [link] rather than through files that belong to root or SYSTEM.
+  bool system = false;
+
+  /// How the system service is reached, once the window knows. Null while it
+  /// is being asked for, which leaves the window with a status and nothing
+  /// to ask the server itself.
+  SystemLink? link;
+
+  /// How the question "is a service installed" is asked. Injectable only so a
+  /// test can say without a service; nothing in the app passes it.
+  late final bool Function() _managedBy;
+
+  /// True when a user service is installed, which makes it the owner of the
+  /// server and this console a remote control for it. Never both — two
+  /// processes writing one SQLite file is how a sync server corrupts itself.
+  ///
+  /// A unit or an agent is seen on disk at once; on Windows this is what the
+  /// last `service status` said, which [running] asks at every poll.
   bool get managed => _managedBy();
 
-  Future<bool> get running async =>
-      managed ? await serviceActive() : _childRunning;
+  Future<bool> get running async {
+    final cli = this.cli;
+    if (system) {
+      try {
+        return (await cli?.status(system: true))?.running ?? false;
+      } on Object {
+        return false;
+      }
+    }
+    // Asked only about a service there is, or on Windows, where there is no
+    // file to tell: a command per poll for a window that runs its own child
+    // would be a process started every thirty seconds to say nothing.
+    if (cli != null && (managed || Platform.isWindows)) {
+      try {
+        service = await cli.status(system: false);
+      } on Object {
+        // A binary too old to have the command, or one that failed to say:
+        // what it said last time stands, and a Linux unit is still on disk.
+      }
+    }
+    if (!managed) return _childRunning;
+    // systemctl is Linux's; elsewhere an unanswered status is not running.
+    return service?.running ??
+        (Platform.isLinux ? await serviceActive() : false);
+  }
 
   /// What the server's certificate hashes to, read afresh each time: the
   /// server writes it on its first start, which may be after this console
   /// opened. See [certificateFingerprint].
-  String? get fingerprint => certificateFingerprint(dir);
+  String? get fingerprint =>
+      system ? link?.fingerprint : certificateFingerprint(dir);
 
   /// Runs one request over a client pinned to the server's certificate, https
   /// once the server has one and plain only for a server that has none.
-  Future<T> _asking<T>(String token, Future<T> Function(ServerApi api) ask) {
+  ///
+  /// A system service's is asked at its link, with its password for every
+  /// request: the window holds no metrics token of a server it did not set up.
+  ///
+  /// [none] is the answer while a system service's link is not known: the
+  /// window's own address is not where that server is, and asking it would
+  /// carry the window's tokens to whatever is there.
+  Future<T> _asking<T>(
+    String token,
+    Future<T> Function(ServerApi api) ask,
+    T none,
+  ) {
+    if (system && this.link == null) return Future.value(none);
     final pin = fingerprint;
+    final link = system ? this.link : null;
     final client = IOClient(pinnedClient(pin));
     final api = ServerApi(
       client,
-      Uri.parse('${pin == null ? 'http' : 'https'}://$addr'),
-      token,
+      Uri.parse(link?.address ?? '${pin == null ? 'http' : 'https'}://$addr'),
+      link?.password ?? token,
     );
     return ask(api).whenComplete(client.close);
   }
@@ -175,11 +252,31 @@ class SyncServer {
   /// metrics token, and asking an authenticated route would read "nothing is
   /// there" for a server that plainly is.
   Future<bool> healthy() async =>
-      await _asking(tokens.metrics, (api) => api.text('/instance')) != null;
+      await _asking(tokens.metrics, (api) => api.text('/instance'), null) !=
+      null;
 
   Future<void> start() async {
+    if (system) {
+      throw Exception(
+        'A system service runs this server; it starts at boot, and the system '
+        'starts and stops it.',
+      );
+    }
+    // The file is what the server reads, so it has to hold the address and
+    // both tokens first. Then the window holds what the file holds: a password
+    // somebody edited in by hand is the one the server will answer to. The
+    // address too, unless a flag gave it: the page saves `http` to the file
+    // for the next start, and this is that start.
+    final file = ensureConfig(
+      configDir,
+      addr: addr,
+      dataDir: dir,
+      tokens: tokens,
+    );
+    tokens = resolveTokens(file, '');
+    if (!httpFlag) addr = (file['http'] as String?) ?? addr;
     if (managed) {
-      await systemctl(['start', unitName]);
+      await (cli?.start(system: false) ?? systemctl(['start', unitName]));
       return;
     }
     final binary = exe;
@@ -192,16 +289,15 @@ class SyncServer {
 
     // The console's own pid goes with it, so the child can end itself if this
     // window is killed outright rather than closed. See [supervisedArgv].
-    final argv = supervisedArgv(binary, addr, dir, pid);
-    // The metrics token is what switches the metrics endpoints on. The status
-    // pane reads those rather than opening the database beside the server:
-    // the counts already exist over HTTP, and a second writer on one SQLite
-    // file does not. The operator token is a separate value, so that one
-    // handed to a scraper cannot enrol a device — see [Tokens].
+    final argv = [
+      ...supervisedArgv(binary, configPath(configDir), pid),
+      if (httpFlag) '--http=$addr',
+    ];
+    // No tokens in the environment: they are in the file, and a process's
+    // environment can be read by anybody who can list processes.
     final child = await Process.start(
       argv.first,
       argv.skip(1).toList(),
-      environment: tokens.environment,
       mode: ProcessStartMode.inheritStdio,
     );
     _child = child;
@@ -209,9 +305,18 @@ class SyncServer {
     unawaited(child.exitCode.then((_) => _childRunning = false));
   }
 
+  /// Stops the server only when this window started it. A service's is left
+  /// running: being left running is the entire point of having installed one.
+  Future<void> stopIfOwned() async {
+    if (!managed) await stop();
+  }
+
+  /// Never a system service's: one owner of the address at a time, and that
+  /// owner is not this window.
   Future<void> stop() async {
+    if (system) return;
     if (managed) {
-      await systemctl(['stop', unitName]);
+      await (cli?.stop(system: false) ?? systemctl(['stop', unitName]));
       return;
     }
     final child = _child;
@@ -238,37 +343,67 @@ class SyncServer {
   /// Null when it is not up or will not answer. Errors are silence rather than
   /// a dialog: this runs on every poll, and a server that is down is
   /// already saying so on the line above.
-  Future<Map<String, dynamic>?> overview() =>
-      _asking(tokens.metrics, (api) => api.getJson('/overview'));
+  ///
+  /// A system service's comes from the operator's route, which answers the
+  /// same shape to the password the window holds.
+  Future<Map<String, dynamic>?> overview() => _asking(
+    tokens.metrics,
+    (api) => api.getJson(system ? '/operator/devices' : '/overview'),
+    null,
+  );
 
   /// The Prometheus text, for the two numbers /overview does not carry in the
   /// same shape. One request, parsed for what it needs.
-  Future<String?> metrics() =>
-      _asking(tokens.metrics, (api) => api.text('/metrics'));
+  /// None from a system service, whose metrics token the window never held;
+  /// the counts then come from [overview].
+  Future<String?> metrics() async => system
+      ? null
+      : await _asking(tokens.metrics, (api) => api.text('/metrics'), null);
+
+  /// A pairing code the server draws itself, as the web page asks for one:
+  /// it makes the library when there is none. A system service's library is
+  /// not a file this window may run `first-device` against.
+  Future<(int, Map<String, dynamic>?)> pairing() => _asking(
+    tokens.operator,
+    (api) => api.send('POST', '/operator/pairing', {'label': 'A new device'}),
+    (0, null),
+  );
 
   /// Renames a device. True when the server took it.
   ///
   /// Not silent like the polling reads: somebody pressed a button and is
   /// waiting to see whether it worked, and "the name is already used" is the
   /// answer they most need.
-  Future<String?> rename(String deviceId, String label) =>
-      _asking(tokens.operator, (api) => api.rename(deviceId, label));
+  Future<String?> rename(String deviceId, String label) => _asking(
+    tokens.operator,
+    (api) => api.rename(deviceId, label),
+    'could not reach the server',
+  );
 
   /// Stops a device syncing. Null on success, otherwise what went wrong.
   ///
   /// Reversible — see [resume]. The device keeps its own token, so nothing has
   /// to be carried back to it.
-  Future<String?> revoke(String deviceId) =>
-      _asking(tokens.operator, (api) => api.revoke(deviceId));
+  Future<String?> revoke(String deviceId) => _asking(
+    tokens.operator,
+    (api) => api.revoke(deviceId),
+    'could not reach the server',
+  );
 
   /// Lets a stopped device sync again.
-  Future<String?> resume(String deviceId) =>
-      _asking(tokens.operator, (api) => api.resume(deviceId));
+  Future<String?> resume(String deviceId) => _asking(
+    tokens.operator,
+    (api) => api.resume(deviceId),
+    'could not reach the server',
+  );
 
   /// Forgets a device entirely. Its token goes with it, so it cannot be
   /// resumed — it would have to pair again.
-  Future<String?> remove(String deviceId) =>
-      _asking(tokens.operator, (api) => api.remove(deviceId));
+  Future<String?> remove(String deviceId) => _asking(
+    tokens.operator,
+    (api) => api.remove(deviceId),
+    'could not reach the server',
+  );
 
   /// Enrols another device and hands back its token.
   ///
@@ -278,7 +413,27 @@ class SyncServer {
   /// let back in, and not enough for one that has never seen it. The dialog
   /// says which.
   Future<FirstDevice?> enrol(String label) =>
-      _asking(tokens.operator, (api) => api.enrol(label));
+      _asking(tokens.operator, (api) => api.enrol(label), null);
+}
+
+/// Gives the web page a new password, and restarts the server so it answers to
+/// it — when the server is this window's to restart.
+///
+/// [systemService] is a server a system service runs: not this window's to
+/// stop, so it takes the new password at its own next start.
+///
+/// [server] holds the new password before [restart] runs, so a unit rewritten
+/// on the way — a container's carries the tokens — is written with it.
+Future<void> changePassword(
+  SyncServer server, {
+  required bool running,
+  bool systemService = false,
+  required Future<void> Function() restart,
+}) async {
+  final next = Tokens(metrics: server.tokens.metrics, operator: newToken());
+  saveConfig(server.configDir, {'operator_token': next.operator});
+  server.tokens = next;
+  if (running && !systemService) await restart();
 }
 
 /// Why the console will not start the server on its own, or null when it may.
@@ -298,9 +453,9 @@ String? autostartRefusal({
   required String addr,
   bool managed = false,
 }) {
-  // A unit carries its own ExecStart, so the binary, the directory and the
-  // address were all settled when it was installed and there is nothing left
-  // here to be absent. Starting it is a systemctl call and nothing else.
+  // A service carries its own command line, so the binary, the directory and
+  // the address were all settled when it was installed and there is nothing
+  // left here to be absent. Starting it is one command and nothing else.
   if (managed) return null;
 
   final absent = [
@@ -329,10 +484,23 @@ String? autostartRefusal({
 /// Whatever is there is left where it is. It may be a unit somebody installed
 /// on purpose, or another user's server: not this console's to stop, and
 /// certainly not something to make room for by force.
+///
+/// [systemAnswers] is the system service, asked at its own address and
+/// certificate: the window's pinned [healthy] would read a server with
+/// another certificate as nothing there, and start into its port.
 Future<String?> startRefusal({
   required String addr,
   required Future<bool> Function() healthy,
+  Future<bool> Function()? systemAnswers,
 }) async {
+  if (await (systemAnswers?.call() ?? Future.value(false)).timeout(
+    const Duration(seconds: 5),
+    onTimeout: () => false,
+  )) {
+    return 'The system service is serving on the port of $addr, and one '
+        'library has one server. Manage it from Configuration, or give this '
+        'window another port. Nothing has been started.';
+  }
   // A button handler waits a short while and no longer. [SyncServer.healthy]
   // bounds itself at about four seconds in the worst case, and this is the
   // backstop for the rest: an address that half-answers should refuse the

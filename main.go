@@ -60,6 +60,15 @@ var settings Config
 var waiting = newHints()
 
 func main() {
+	// Before the config file is read and before PocketBase exists, which
+	// opens the database for every command it knows: see service.go.
+	if len(os.Args) > 1 && os.Args[1] == "service" {
+		os.Exit(runServiceCommand(os.Args[1:]))
+	}
+	// Asked now, while nothing has started: started by the service manager,
+	// the server must answer it, or Windows ends the process as hung.
+	asWindowsService := runningAsWindowsService()
+
 	var err error
 	settings, err = resolveConfig(os.Args, os.Getenv)
 	if err != nil {
@@ -269,7 +278,11 @@ func main() {
 		os.Args = append(os.Args, "--origins=none")
 	}
 
-	if err := app.Start(); err != nil {
+	start := app.Start
+	if asWindowsService {
+		start = func() error { return runWindowsService(app) }
+	}
+	if err := start(); err != nil {
 		log.Fatal(err)
 		os.Exit(1)
 	}
@@ -459,6 +472,9 @@ func registerRoutes(e *core.ServeEvent) error {
 	e.Router.POST("/operator/pairing", handlePairingCode)
 	// Every device, for the page's list; its buttons use the routes above.
 	e.Router.GET("/operator/devices", handleOperatorDevices)
+	// Each setting with the layer that decided it, and the safe ones writable.
+	e.Router.GET("/operator/config", handleConfigGet)
+	e.Router.PUT("/operator/config", handleConfigPut)
 
 	// Not part of the contract — it exists so a client can tell "wrong URL"
 	// from "right URL, no data", which §9.3 turns into four different prompts.
@@ -1097,6 +1113,8 @@ func registerCommands(app *pocketbase.PocketBase) {
 
 	app.RootCmd.AddCommand(pair)
 	app.RootCmd.AddCommand(versionCommand())
+	// For --help to list. main runs `service` itself, without PocketBase.
+	app.RootCmd.AddCommand(serviceCommand())
 
 	registerDeviceCommands(app)
 }

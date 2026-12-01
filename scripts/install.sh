@@ -16,16 +16,13 @@
 set -euo pipefail
 
 # Two layouts, one script. In a checkout this file is in scripts/ and the
-# repository is its parent; in a released headless bundle everything is flat
-# beside it. Told apart by whether the unit template is here or one level up,
-# because that is a file this script cannot work without either way.
+# repository, with its go.mod, is the parent; in a released headless bundle
+# everything is flat beside it.
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-if [ -f "$here/summareader-sync.service" ]; then
-  repo="$here"
-  unit_template="$here/summareader-sync.service"
-else
+if [ "$(basename "$here")" = scripts ] && [ -f "$here/../go.mod" ]; then
   repo="$(cd "$here/.." && pwd)"
-  unit_template="$repo/scripts/summareader-sync.service"
+else
+  repo="$here"
 fi
 cd "$repo"
 
@@ -92,7 +89,7 @@ if [ "${1:-}" = "--uninstall" ]; then
   exit 0
 fi
 
-mkdir -p "$bin_dir" "$unit_dir" "$data_dir"
+mkdir -p "$bin_dir" "$data_dir"
 
 # Built here when there is a Go toolchain, and otherwise taken from whatever
 # the last build left in the repo — a machine that runs this server does not
@@ -113,13 +110,12 @@ else
   exit 1
 fi
 
-sed -e "s|@BIN@|$bin_dir/$name|g" \
-    -e "s|@DATA@|$data_dir|g" \
-    -e "s|@ADDR@|$addr|g" \
-    "$unit_template" >"$unit_dir/$name.service"
-
-systemctl --user daemon-reload
-systemctl --user enable --now "$name.service"
+# The binary's own command writes the unit, the same one the window's Start
+# at login writes: `serve --config=<file>`, with the address, the library and
+# both passwords in that file. SUMMAREADER_DIR puts the file beside the
+# library and has the command write the library's place into it, since the
+# service runs without this environment.
+SUMMAREADER_DIR="$data_dir" "$bin_dir/$name" service install --user --http="$addr"
 
 echo "listening on $addr, data in $data_dir"
 echo

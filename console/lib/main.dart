@@ -5,6 +5,7 @@ import 'package:summareader_ui/summareader_ui.dart';
 
 import 'src/config.dart';
 import 'src/console_screen.dart';
+import 'src/tray.dart';
 
 /// The desktop console for the sync server.
 ///
@@ -33,9 +34,11 @@ void main(List<String> args) {
           flagValue(args, '--http') ??
           env['SUMMAREADER_HTTP'] ??
           (configured.isEmpty ? '127.0.0.1:8099' : configured),
+      httpFlag: flagValue(args, '--http') != null,
       // Answers the menu question yes without asking (card 1007), for a
       // script or a terminal that installs a new download in one step.
       install: args.contains('--install'),
+      window: WindowControls(),
     ),
   );
 }
@@ -47,8 +50,14 @@ class ConsoleApp extends StatelessWidget {
     required this.configDir,
     required this.addr,
     required this.chosen,
+    this.httpFlag = false,
     this.install = false,
+    this.window,
   });
+
+  /// Made once, in main, and kept here for as long as the app runs: the tray
+  /// icon inside it goes away when nothing holds it.
+  final WindowControls? window;
 
   /// Where the database is.
   final String dir;
@@ -61,6 +70,9 @@ class ConsoleApp extends StatelessWidget {
   final String configDir;
 
   final String addr;
+
+  /// Whether [addr] was given with `--http`.
+  final bool httpFlag;
 
   /// Whether anything said where the library goes.
   final bool chosen;
@@ -88,8 +100,10 @@ class ConsoleApp extends StatelessWidget {
           dir: dir,
           configDir: configDir,
           addr: addr,
+          httpFlag: httpFlag,
           chosen: chosen,
           install: install,
+          window: window,
         ),
       ),
     );

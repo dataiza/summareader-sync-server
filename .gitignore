@@ -6,7 +6,10 @@ summareader-sync-server
 allreader-sync-server
 
 # Where scripts/build.sh puts things.
-dist/
+dist/*
+# The installer script is source, not build output.
+!dist/windows/
+!dist/windows/summareader-sync.iss
 
 # Any Windows build. One was committed once (card 717), made by running the
 # CI's cross-build check by hand; releases are built by the release workflow,

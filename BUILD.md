@@ -65,10 +65,12 @@ flutter run -d linux            # from source, while working on it
 flutter build linux --release   # into build/linux/x64/release/bundle
 ```
 
-Linux and macOS are built by the release workflow; Windows scaffolding is
-committed and nothing builds it. The one deliberately Linux-only thing is
-"Start at login", which writes a systemd user unit; the row is absent
-elsewhere, a Mac included.
+Linux, macOS and Windows are built by the release workflow. The Windows
+download is an Inno Setup installer (`dist/windows/summareader-sync.iss`, made
+by `scripts/package-release.sh console windows` on a Windows host with
+`ISCC.exe`; `choco install innosetup -y`). "Start at login" is the server's
+`service install --user` and is there on all three; the one deliberately
+Linux-only thing is its container choice, a `docker compose` systemd unit.
 
 On a Mac, `scripts/package-release.sh console macos` makes the `.dmg`: the
 console with a universal server binary inside it at `Contents/MacOS`, signed

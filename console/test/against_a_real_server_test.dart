@@ -8,10 +8,10 @@ import 'package:summareader_sync_console/src/service.dart';
 ///
 /// Everything else here is pure: strings in, strings out. This is the part
 /// that cannot be checked that way — the console reads its numbers out of the
-/// server's own HTTP endpoints, authorised by a token it minted and passed in
-/// through the environment, and that only works while four things agree: the
-/// variable's name, the endpoints' paths, the bearer scheme and the metric
-/// names. Nothing else would notice if one of them changed. The pane would go
+/// server's own HTTP endpoints, authorised by a token it minted and wrote into
+/// the config file the server is started from, and that only works while four
+/// things agree: the file's keys, the endpoints' paths, the bearer scheme and
+/// the metric names. Nothing else would notice if one of them changed. The pane would go
 /// on showing zero devices for ever, which reads exactly like a server nobody
 /// has paired with.
 ///
@@ -36,9 +36,15 @@ void main() {
     final dir = Directory.systemTemp.createTempSync('console-server');
     addTearDown(() => dir.deleteSync(recursive: true));
 
+    // The config file somewhere else than the database, which is how a
+    // window whose library was moved runs it: the file's `dir` says where.
+    final conf = Directory.systemTemp.createTempSync('console-server-conf');
+    addTearDown(() => conf.deleteSync(recursive: true));
+
     final server = SyncServer(
       exe: exe,
       dir: dir.path,
+      configDir: conf.path,
       tokens: const Tokens(
         metrics: 'a-token-nothing-else-knows',
         operator: 'and-another-nobody-knows',

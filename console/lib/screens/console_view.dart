@@ -30,6 +30,7 @@ class ConsoleState {
     required this.addr,
     this.running = false,
     this.managed = false,
+    this.system = false,
     this.devices = 0,
     this.entries = 0,
     this.bytes = 0,
@@ -50,8 +51,18 @@ class ConsoleState {
     this.autoUpdate = false,
     this.updateInstalled,
     this.fingerprint,
+    this.password,
     this.desktop = true,
+    this.tray = false,
   });
+
+  /// Whether closing the window hides it in the tray, leaving the server
+  /// running, rather than ending the console and the server it started.
+  final bool tray;
+
+  /// The web page's password, which is the server's operator token. Drawn
+  /// masked until somebody asks to see it, and only in the window.
+  final String? password;
 
   /// Whether this is the desktop window. The web page is the same screen
   /// served by the server itself: there is no process to start, no binary to
@@ -98,6 +109,10 @@ class ConsoleState {
   /// server and this window a remote control for it.
   final bool managed;
 
+  /// Whether a system service runs the server, from boot. The window is then
+  /// its remote control: no Start or Stop, and the server's own settings.
+  final bool system;
+
   final int devices;
   final int entries;
   final int bytes;
@@ -124,8 +139,8 @@ class ConsoleState {
   final bool docker;
   final bool compose;
 
-  /// Whether "Start at login" exists at all. A control that cannot work is
-  /// worse than an absent one: it invites the question of why it did nothing.
+  /// Whether this is Linux, where Start at login is a systemd unit that can
+  /// also run the container. Elsewhere it is the binary alone.
   final bool linux;
 
   /// What the server calls itself. Empty means it has never been named, and
@@ -160,6 +175,8 @@ class ConsoleState {
 
   ConsoleState withAutostart(bool value) => _copy(autostart: value);
 
+  ConsoleState withTray(bool value) => _copy(tray: value);
+
   /// The two halves of the update flow, which move together: an offer with no
   /// line under it, a line with no offer, or neither.
   ConsoleState withUpdate({
@@ -181,6 +198,7 @@ class ConsoleState {
 
   ConsoleState _copy({
     bool? autostart,
+    bool? tray,
     bool? docker,
     String? error,
     bool keepError = true,
@@ -194,6 +212,7 @@ class ConsoleState {
     addr: addr,
     running: running,
     managed: managed,
+    system: system,
     devices: devices,
     entries: entries,
     bytes: bytes,
@@ -223,7 +242,9 @@ class ConsoleState {
     // line about restarting arrived without the button that does it.
     updateInstalled: keepUpdate ? this.updateInstalled : updateInstalled,
     fingerprint: fingerprint,
+    password: password,
     desktop: desktop,
+    tray: tray ?? this.tray,
   );
 
   String get countsLine =>
@@ -261,6 +282,11 @@ class ConsoleView extends StatefulWidget {
     this.onDismissUpdate,
     this.onRestart,
     this.onLogout,
+    this.onCopyPassword,
+    this.onChangePassword,
+    this.onInstallSystem,
+    this.onUninstallSystem,
+    this.systemSettings,
     this.footer,
   });
 
@@ -308,6 +334,21 @@ class ConsoleView extends StatefulWidget {
   /// The web page's way out, in the place the desktop has Configuration.
   final VoidCallback? onLogout;
 
+  /// The web page password's two buttons. The row is drawn only when they
+  /// are given, which the web page never does: it is the page the password
+  /// opens.
+  final VoidCallback? onCopyPassword;
+  final VoidCallback? onChangePassword;
+
+  /// Run from boot: each asks for administrator rights itself.
+  final VoidCallback? onInstallSystem;
+  final VoidCallback? onUninstallSystem;
+
+  /// A system service's settings, read from the server itself, in place of
+  /// the address section: that section changes a config file the service
+  /// does not read.
+  final Widget? systemSettings;
+
   /// Drawn after Devices on the main page, for whatever the host of this view
   /// has to add that the view cannot know about.
   final Widget? footer;
@@ -341,6 +382,9 @@ class _ConsoleViewState extends State<ConsoleView> {
   bool _settings = false;
 
   ConfigPage _config = ConfigPage.reached;
+
+  /// Whether the web page password is drawn in the clear.
+  bool _showPassword = false;
 
   ConsoleState get state => widget.state;
 
@@ -421,15 +465,30 @@ class _ConsoleViewState extends State<ConsoleView> {
     ...switch (_config == ConfigPage.program && !state.updatable
         ? ConfigPage.reached
         : _config) {
-      ConfigPage.reached => [_address()],
+      ConfigPage.reached => [widget.systemSettings ?? _address()],
+      // Nothing of the window's own while the system runs the server: one
+      // owner of the address at a time.
+      ConfigPage.starting when state.system => [_fromBoot()],
       ConfigPage.starting => [
         _withThisWindow(),
-        // Not in an AppImage. The unit's ExecStart would name the server
-        // binary inside this image's mount — a path that exists only while
-        // this window is open, and a different one every launch — so the
-        // switch would write a service that cannot start. The headless
-        // install is the answer there, and _thisProgram says so.
-        if (state.linux && !state.updatable) _atLogin(),
+        // Without a tray the window is the server's only keeper, which is
+        // worth saying before somebody closes it and wonders where it went.
+        if (!state.tray)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 30),
+            child: Text(
+              'Closing this window stops the server. To keep it running, '
+              'turn on Start at login.',
+              style: Ar.bodyStyle(12.5, color: Ar.dim(0.6), height: 1.5),
+            ),
+          ),
+        // Not in an AppImage. The service would name the server binary
+        // inside this image's mount — a path that exists only while this
+        // window is open, and a different one every launch — so the switch
+        // would install a service that cannot start. The headless install is
+        // the answer there, and _thisProgram says so.
+        if (!state.updatable) _atLogin(),
+        _fromBoot(),
       ],
       ConfigPage.program => [if (state.updatable) _thisProgram()],
     },
@@ -727,7 +786,10 @@ class _ConsoleViewState extends State<ConsoleView> {
                 // Which of the two is running it, said out loud: with a unit
                 // installed, Start and Stop drive systemctl, and somebody who does
                 // not know that has no way to find out.
-                if (state.managed) const Tag(label: 'systemd'),
+                if (state.system)
+                  const Tag(label: 'system service')
+                else if (state.managed)
+                  const Tag(label: 'systemd'),
               ],
             ),
             Text(state.countsLine, style: Ar.bodyStyle(13, color: Ar.dim(0.6))),
@@ -760,7 +822,8 @@ class _ConsoleViewState extends State<ConsoleView> {
             spacing: 10,
             runSpacing: 10,
             children: [
-              if (state.desktop)
+              // The system starts and stops a system service, not this window.
+              if (state.desktop && !state.system)
                 PrimaryButton(
                   label: state.running ? 'Stop' : 'Start',
                   icon: state.running
@@ -969,6 +1032,45 @@ class _ConsoleViewState extends State<ConsoleView> {
             child: _PortField(port: port, onSubmitted: widget.onPort),
           ),
         ),
+        if (state.password case final password?
+            when widget.onCopyPassword != null)
+          _row(
+            'Web page password',
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              alignment: WrapAlignment.end,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                // A fixed row of dots, so the mask does not give away the
+                // length either.
+                SelectableText(
+                  _showPassword ? password : '••••••••••••',
+                  style: Ar.bodyStyle(13, color: Ar.dim(0.75)),
+                ),
+                PillButton(
+                  label: _showPassword ? 'Hide' : 'Show',
+                  height: 34,
+                  onTap: () => setState(() => _showPassword = !_showPassword),
+                ),
+                PillButton(
+                  label: 'Copy',
+                  icon: Icons.copy,
+                  height: 34,
+                  onTap: widget.onCopyPassword,
+                ),
+                PillButton(
+                  label: 'Change',
+                  height: 34,
+                  onTap: widget.onChangePassword,
+                ),
+              ],
+            ),
+            hint:
+                'What the web page at https://${state.addr} asks for. Change '
+                'makes a new one and restarts the server; a browser logged in '
+                'with the old one is asked again.',
+          ),
         _row(
           'Data directory',
           SizedBox(
@@ -1024,10 +1126,35 @@ class _ConsoleViewState extends State<ConsoleView> {
     ]),
   );
 
+  /// A service of the machine, for a server nobody logs in to. Installed and
+  /// removed with administrator rights, which the system asks for.
+  Widget _fromBoot() => _section(
+    'Run from boot (advanced)',
+    'A service of this machine rather than of your account, started at boot. '
+        'This window then manages it like a server elsewhere.',
+    _card([
+      _row(
+        state.system ? 'Installed' : 'Run from boot',
+        PillButton(
+          label: state.system ? 'Uninstall' : 'Install…',
+          height: 34,
+          onTap: state.system
+              ? widget.onUninstallSystem
+              : widget.onInstallSystem,
+        ),
+        hint: state.system
+            ? 'Needs administrator rights. The library and its config file '
+                  'are kept where the service had them.'
+            : 'Needs administrator rights. The server will then run from '
+                  'boot, before anyone logs in.',
+      ),
+    ]),
+  );
+
   Widget _atLogin() => _section(
     'Start at login',
-    'A systemd user service, so the server comes back after a reboot without '
-        'this window.',
+    'A service of your user account, so the server comes back after a reboot '
+        'without this window.',
     _card([
       _row(
         'Keep it running',
@@ -1036,7 +1163,7 @@ class _ConsoleViewState extends State<ConsoleView> {
           label: 'Start at login',
           onChanged: widget.onAtLogin,
         ),
-        hint: 'Writes ~/.config/systemd/user/summareader-sync.service.',
+        hint: 'Runs summareader-sync service install --user.',
       ),
       if (state.compose) ...[
         RadioRow(
@@ -1053,7 +1180,7 @@ class _ConsoleViewState extends State<ConsoleView> {
           selected: state.docker,
           onTap: widget.onRunAs == null ? null : () => widget.onRunAs!(true),
         ),
-      ] else
+      ] else if (state.linux)
         Text(
           'No docker-compose.yml beside this binary, so only the binary can '
           'be run as a service.',

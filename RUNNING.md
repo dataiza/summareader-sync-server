@@ -208,27 +208,21 @@ this version has never heard of, so a comment or a newer server's setting
 survives a port change. The write is a temporary file and a rename, and a
 malformed existing file is refused rather than replaced.
 
-**The console never writes a token into this file.** It holds two of its own,
-and they are different values: a metrics token for its status pane and an
-operator token for the device controls, so a metrics token handed to a scraper
-cannot enrol or remove a device. Where they live depends on who runs the
-server:
-
-- **The window's own server** gets both in its environment. They are minted
-  when the window opens and kept nowhere, so they last as long as the window.
-- **A unit installed with *Start at login*** carries both as `Environment=`
-  lines in `~/.config/systemd/user/summareader-sync.service`, so a window opened
-  later can still talk to the server. The console writes that file readable by
-  you alone (mode 0600), and narrows one an older console left readable by
-  everybody as soon as it opens. A unit installed before the two were separate
-  holds one value under both names, and keeps it across rewrites, because the
-  server it runs holds that value too. To give it two, turn *Start at login*
-  off, reopen the console, and turn it on again.
-
-A `metrics_token` or `operator_token` you set in this file wins over the
-console's own: the console uses it and does not pass the variable that would
-override it. It is never shown next to the address in the window, where the
-address is meant to be copied and the token is not.
+**The console keeps its tokens in this file.** It holds two, and they are
+different values: a metrics token for its status pane and an operator token for
+the device controls, so a metrics token handed to a scraper cannot enrol or
+remove a device. The operator token is also the [web page](#the-web-page)'s
+password. Before it starts a server — its own or the unit's — the console
+writes whatever of `http`, `dir` (also when the database is beside the file: a
+server handed only `--config` reads a file without `dir` as the default
+library), `operator_token` and `metrics_token` the file does not already say,
+and then starts the server with `serve --config=<this file>` and nothing else:
+no address or directory flag, and no token in the process's environment or in
+the unit (a `docker compose` unit still passes them as variables, since the
+container reads its own file). A value already in the file is kept, so a token you set there is the
+one the console uses. A unit an older console wrote with the tokens in
+`Environment=` lines keeps them: the console reads them back and writes the same
+values into the file. The file is written readable by you alone (mode 0600).
 
 ## The desktop console
 
@@ -237,6 +231,19 @@ address is meant to be copied and the token is not.
 cd console && flutter run -d linux    # from source
 ./scripts/build.sh --console          # or built, into console/build/
 ```
+
+On Windows the release is an installer, `summareader-sync-console-windows-x64-setup.exe`,
+which puts the console and its server in `Program Files\SummaReader Sync` (or
+your own programs folder when installed for you alone). It is not signed, so
+Windows shows "Windows protected your PC": choose **More info**, then **Run
+anyway**; that is expected, and antivirus may ask too. The installer sets up no
+service; do that from the window (*Run from boot*). Uninstalling removes the
+program and runs `service uninstall --user` and `--system`, and keeps the
+library. The system one needs administrator rights, which an uninstaller
+installed for you alone does not have: remove a system service first, from the
+window or with `summareader-sync service uninstall --system` as administrator.
+An upgrade over a running user service starts it again once the files are in
+place.
 
 `run.sh gui` is a convenience rather than a subcommand — the console is a
 separate program, and the server binary has no `gui` in it any more. It runs
@@ -273,11 +280,13 @@ What it shows and what each control does:
 | **status line** | whether the server is up, on which address, and — when a unit is installed — that systemd is the one running it. Also when there is no server binary to be found, which is the one failure that would otherwise look like a button that does nothing |
 | **counts** | devices, log entries and what the database weighs |
 | **the device list** | every device paired with this server: what it is called, when it was last heard from, and how many entries it has sent. Revoked devices stay on the list and say so — a device someone stopped is one they should still be able to see — and so does a device that has sent nothing, which is either brand new or not getting through |
+| **Web page password** | under *How it is reached*: the [web page](#the-web-page)'s password, which is the operator token in the config file. Hidden until *Show*; *Copy* puts it on the clipboard for a minute; *Change* writes a new one to the file and restarts a server the window runs (its own, or the unit), so a browser logged in with the old one is asked again |
 | **Address** | the bind address and port. Loopback and `0.0.0.0` are offered first because they are the two *decisions*; after them, every address this machine actually answers on, labelled with its interface. Changing either restarts the server, writes the [config file](#configuration), and rewrites the unit when there is one — both, because a unit and a config that disagree are worse than either |
 | **Data directory** | where the database is. Set with `--dir` at launch; not editable here |
-| **Start at login** | writes `~/.config/systemd/user/summareader-sync.service` and enables it, so the server comes back after a reboot without the console. Unchecking removes it again. Linux only — the row is absent elsewhere |
+| **Start at login** | runs `summareader-sync service install --user` (below): a systemd user unit on Linux, a launchd agent on macOS, the Run key on Windows, so the server comes back after a reboot without the console. Unchecking runs `service uninstall --user`. A unit an older console wrote, with the tokens in it, is rewritten this way when the window opens, its address, data directory and tokens moved into the config file first. The container choice is Linux only, and the window still writes that unit itself |
 | **running** | what that unit runs: this binary, or `docker compose`. The container choice appears only when there is a `docker-compose.yml` next to the binary or beside the data directory |
-| **Start / Stop** | the server. With a unit installed this drives `systemctl --user`; without one it starts a child process |
+| **Start / Stop** | the server. With a user service installed this runs `summareader-sync service start\|stop --user`, on every system; without one it starts a child process |
+| **Run from boot (advanced)** | under *When it starts*: installs the [system service](#a-system-service-started-at-boot) with administrator rights, which the system asks for — pkexec on Linux, an administrator prompt on macOS and Windows. Asks for the address (`0.0.0.0:8099`) and whether to copy this library to it, and stops the window's own server first; a user service is removed once the system one runs. The password is shown once with *Copy*, and the window keeps the address, password and certificate fingerprint in `system-service.json`, readable by you alone, beside its config file. From then on the window manages that server like a remote one: its status, no *Start* or *Stop* (the system starts it at boot), and its own settings in place of *How it is reached*. A window that finds a system service without that file asks once for the address and password, and shows the certificate it is presented before keeping it. *Uninstall* asks for administrator rights too; the library is kept |
 | **Open dashboard** | PocketBase's admin interface, which is the real one — see [Administration](#administration) |
 | **Create first device** | with an empty server: makes the library and shows its token, as text and as a QR code, with a menu of which address to put in the code |
 | **Add a device** | with a library already there: explains that a device joins by scanning a code **in SummaReader**, and hands you the `/enroll` request |
@@ -299,8 +308,19 @@ child leaves the next Start finding the port taken with nothing to say why —
 and never stops a server systemd owns, since being left running is the whole
 point of having installed one.
 
-The metrics token, when a unit is installed, is read back out of that unit
-rather than minted fresh. A new token against a full server reads as zero
+**Closing the window hides it in the tray.** Where the desktop shows tray
+icons — macOS and Windows always, Linux when the panel collects status icons
+(an `org.kde.StatusNotifierWatcher` on the session bus) — the console puts its
+icon there, and the close button only hides the window: the process stays, and
+so does the server it started. The icon's menu has *Open*, which brings the
+window back, and *Quit*, which stops a server the window started and ends the
+console. Launching the console again also brings the hidden window back, and
+on macOS so does clicking its Dock icon.
+Without a tray, closing ends the console and its server as before, and *When
+it starts* says so.
+
+The tokens come from the config file, and when it has none from an installed
+unit, before a fresh one is minted. A new token against a full server reads as zero
 devices, which looks exactly like a server nobody has ever paired with.
 
 The QR code the console draws carries the address, a token and the
@@ -321,7 +341,9 @@ https://<server>:8099/
 ```
 
 It is there only when an operator token is set (`SUMMAREADER_OPERATOR_TOKEN`
-or `operator_token`), and that token is the password the page asks for. It is the only thing guarding
+or `operator_token`), and that token is the password the page asks for. A
+server the desktop window started always has one: the web page password is in
+the window under *Configuration › How it is reached*. It is the only thing guarding
 the page and `/operator/*` on the LAN, so make it a long random token
 (`openssl rand -hex 24`), not a memorable password. The
 page holds nothing until it is typed, and loads nothing from anywhere but
@@ -393,6 +415,21 @@ curl -k -X POST https://127.0.0.1:8099/operator/pairing \
 # {"first":false,"server":"…","payload":"…","qr_svg":"<svg…","fingerprint":"…"}
 ```
 
+`GET /operator/config` lists each setting with its `value`, its `source`
+(`default`, `file`, `env` or `flag`) and whether it is `editable`; the two
+tokens are shown only as `set`. `PUT /operator/config` with a JSON object
+saves `http`, `public_url` and `pair_idle_minutes` to the config file and
+answers `{"saved":[…],"restart":true}`: the change takes effect when the
+server restarts. A key set by the environment or a flag, or not one of those
+three, is refused with 409 and nothing is written; an invalid value is 400.
+`"public_url":""` (or `null`) removes it from the file, which is how the page
+clears it.
+
+```sh
+curl -k -X PUT https://127.0.0.1:8099/operator/config \
+  -H "Authorization: Bearer <operator-token>" -d '{"pair_idle_minutes":30}'
+```
+
 ## Docker
 
 ```sh
@@ -431,17 +468,82 @@ device would have to be paired again.
 
 ## Leaving it running
 
+One command, from the binary itself, on Linux, macOS and Windows:
+
+```sh
+summareader-sync service install --user --http=0.0.0.0:8099   # installs and starts it
+summareader-sync service status --user                       # installed? running? what it runs
+summareader-sync service stop --user                         # and start
+summareader-sync service uninstall --user                    # the library and config file are kept
+```
+
+It runs `serve --config=<file>`, the config file beside the default data
+directory unless `--config` names another; `--http` is written into that file,
+which otherwise keeps its own address or gets `127.0.0.1:8099`. On Linux that
+is a systemd user unit, on macOS a launchd agent in `~/Library/LaunchAgents`,
+on Windows a `SummaReader Sync` entry in the user's Run key
+(`HKCU\Software\Microsoft\Windows\CurrentVersion\Run`, listed under Startup
+apps), started without a console window and needing no administrator rights. Installing again updates it and restarts it. A
+binary inside a running AppImage is refused, because its mount is gone when it
+closes: pass `--exe` with a copy of the server outside it. On a NAS or any
+other box nobody logs in to, a Linux user service also needs
+`sudo loginctl enable-linger "$USER"`, below, or is better as a system
+service, next. Install prints the address and the web page's password, which
+it makes when the config file has none; the file keeps it.
+
+### A system service, started at boot
+
+For a machine the server should be on whoever is logged in, or nobody:
+
+```sh
+sudo summareader-sync service install --system                # installs, starts, prints the password
+sudo summareader-sync service install --system --copy-from ~/.local/share/summareader-sync
+summareader-sync service status --system                      # no administrator needed
+sudo summareader-sync service stop --system                   # and start
+sudo summareader-sync service uninstall --system              # the library and config file are kept
+```
+
+On Windows, run them from a terminal opened as administrator, without `sudo`.
+Install copies the server binary to a place of the service's own, so an
+AppImage or a home directory never backs it, and installing again replaces
+that copy. It listens on `0.0.0.0:8099` unless `--http` says otherwise, makes
+the web page's password and the metrics token when the config file has none,
+waits for the certificate, and prints the address, the password and the
+certificate's fingerprint (`--password-out FILE` writes them as JSON instead,
+for the desktop window). `--copy-from DIR` copies an existing library, all but
+its config file, and is refused when the service already has one; the original
+is left where it was. Stop the server that uses it first.
+The desktop window does all of this from *Run from boot (advanced)*; see
+[The desktop console](#the-desktop-console). On Linux it hands pkexec a copy of
+the server in `~/.cache/summareader-sync/`, since root cannot read inside an
+AppImage.
+
+| | Library and config file | Binary | Runs as |
+|---|---|---|---|
+| Linux | `/var/lib/summareader-sync/` | `/usr/local/lib/summareader-sync/summareader-sync` | `summareader-sync`, an account made for it; unit `/etc/systemd/system/summareader-sync.service` |
+| macOS | `/Library/Application Support/summareader-sync/` | `…/bin/summareader-sync` there | root; daemon `/Library/LaunchDaemons/sk.dataiza.summareader-sync.plist` |
+| Windows | `%ProgramData%\summareader-sync\`, readable by administrators only | `…\bin\summareader-sync.exe` there | LocalSystem; the service `SummaReaderSync` (*SummaReader Sync*), started automatically |
+
+The config file is `summareader-sync.json` in the library. To read the
+password again: `sudo cat /var/lib/summareader-sync/summareader-sync.json` on
+Linux, `sudo cat "/Library/Application Support/summareader-sync/summareader-sync.json"`
+on macOS, and on Windows `type %ProgramData%\summareader-sync\summareader-sync.json`
+as administrator. Its log: `journalctl -u summareader-sync` on Linux. The
+macOS daemon and the Windows service keep no log of their own yet; `status
+--system` says whether they run.
+
+From a copy of the repository the script does the same, and builds it first:
+
 ```sh
 ./scripts/install.sh              # builds it, installs a systemd user service
 ./scripts/install.sh --uninstall  # reversed; the database is kept
 ```
 
-The console's "Start at login" switch does the same thing, for somebody who
-has the binaries and not the repository. Either way it is a *user* service,
-under `~/.config/systemd/user`: this holds one person's ciphertext on one
+The console's "Start at login" switch runs the same `service install --user`,
+for somebody who has the binaries and not the repository. Either way it is a
+*user* service, on Linux under `~/.config/systemd/user`: this holds one person's ciphertext on one
 person's machine, and a unit there needs no root to install, inspect or remove.
-For a shared box, copy it to `/etc/systemd/system`, give it a `User=` and drop
-the `--user` flags.
+For a shared box, the system service above is the one to use.
 
 ```sh
 systemctl --user status summareader-sync
@@ -449,10 +551,11 @@ journalctl --user -u summareader-sync -f
 sudo loginctl enable-linger "$USER"    # or it stops when you log out
 ```
 
-`scripts/summareader-sync.service` is the template the installer script fills
-in — edit that rather than the installed copy, which is overwritten on the next
-install. The console writes its unit directly and does not read that template;
-turning the switch off removes what it wrote.
+The script installs the binary and then runs `service install --user`, with
+the library it chose written into the config file beside it, so the unit it
+leaves is the same one the command and the console write. Edit the config file
+rather than the unit, which is overwritten on the next install; `service
+uninstall` and turning the switch off remove it.
 
 The Docker path installed by `install.sh --docker` has no unit at all:
 `restart: unless-stopped` and an enabled `docker.service` already bring the
