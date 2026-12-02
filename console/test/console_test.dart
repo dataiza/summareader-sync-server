@@ -31,7 +31,7 @@ void main() {
   _theFirstRun();
   _changingTheDirectory();
   _deviceControls();
-  _librariesGroupTheDevices();
+  _librariesAreListed();
   _startingWithTheWindow();
   _serverIssuedCode();
   _polling();
@@ -341,16 +341,16 @@ void main() {
       ),
     );
     PillButton button() => tester.widget<PillButton>(
-      find.widgetWithText(PillButton, 'Add this server to a device'),
+      find.widgetWithText(PillButton, 'Connect a library'),
     );
 
     await show(false);
     expect(button().onTap, isNull);
-    expect(find.text('Start the server to add a device.'), findsOneWidget);
+    expect(find.text('Start the server to connect a library.'), findsOneWidget);
 
     await show(true);
     expect(button().onTap, isNotNull);
-    expect(find.text('Start the server to add a device.'), findsNothing);
+    expect(find.text('Start the server to connect a library.'), findsNothing);
   });
 
   group('the web page address', () {
@@ -1214,7 +1214,7 @@ void _serverIssuedCode() {
 
       expect(asked, contains('POST /operator/invites'));
       expect(asked, isNot(contains('POST /operator/pairing')));
-      expect(find.text('Add this server to a device'), findsWidgets);
+      expect(find.text('Connect a library'), findsWidgets);
       expect(find.text('ABCD-EFGH'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
@@ -1548,11 +1548,11 @@ void _theTwoPages() {
       ),
     );
 
-    testWidgets('the window is Status and Devices', (tester) async {
+    testWidgets('the window is Status and Libraries', (tester) async {
       await pumpConsole(tester);
 
       expect(find.text('Status'), findsOneWidget);
-      expect(find.text('Devices'), findsOneWidget);
+      expect(find.text('Libraries'), findsOneWidget);
       // The sections that were a form: they are still reachable, just not in
       // the way of the two questions the window is opened to answer.
       expect(find.text('How it is reached'), findsNothing);
@@ -1560,8 +1560,11 @@ void _theTwoPages() {
       // What is pressed rather than read stays with the card it acts on.
       expect(find.text('Start'), findsOneWidget);
       expect(find.text('Open PocketBase dashboard'), findsOneWidget);
-      expect(find.text('Add this server to a device'), findsOneWidget);
-      expect(find.text('Start the server to add a device.'), findsOneWidget);
+      expect(find.text('Connect a library'), findsOneWidget);
+      expect(
+        find.text('Start the server to connect a library.'),
+        findsOneWidget,
+      );
     });
 
     testWidgets('one press reaches everything that moved', (tester) async {
@@ -1605,11 +1608,11 @@ void _theTwoPages() {
           }
         }
       }
-      expect(find.text('Devices'), findsNothing);
+      expect(find.text('Libraries'), findsNothing);
 
       await tester.tap(find.text('Close'));
       await tester.pumpAndSettle();
-      expect(find.text('Devices'), findsOneWidget);
+      expect(find.text('Libraries'), findsOneWidget);
     });
 
     testWidgets('only the pages that have something on them are offered', (
@@ -2225,65 +2228,171 @@ void _enterPresses() {
   });
 }
 
-void _librariesGroupTheDevices() {
-  group('the devices are grouped by library (card 1197)', () {
+void _librariesAreListed() {
+  group('every library is listed (card 1201)', () {
     const seen = '2026-12-01T10:00:00Z';
-    Future<void> show(WidgetTester tester, ConsoleState state) =>
-        tester.pumpWidget(
-          MaterialApp(
-            home: Scaffold(
-              body: SingleChildScrollView(
-                child: ConsoleView(state: state, onCancelUnused: () {}),
-              ),
-            ),
-          ),
-        );
-
-    testWidgets('two libraries: each heads its own devices', (tester) async {
+    Future<void> show(
+      WidgetTester tester,
+      ConsoleState state, {
+      Widget Function(ServerLibrary)? libraryFooter,
+    }) async {
       tester.view.physicalSize = const Size(1200, 3000);
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.reset);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: ConsoleView(
+              state: state,
+              onCancelUnused: () {},
+              libraryFooter: libraryFooter,
+            ),
+          ),
+        ),
+      );
+    }
+
+    final two = ConsoleState(
+      dir: '/tmp',
+      addr: '127.0.0.1:8099',
+      libraryRows: const [
+        ServerLibrary(
+          id: 'w0rk1234abcdefg',
+          label: 'Work',
+          entries: 3,
+          bytes: 2097152,
+        ),
+        ServerLibrary(id: 'h0me5678abcdefg'),
+      ],
+      paired: const [
+        PairedDevice(
+          id: 'a',
+          account: 'h0me5678abcdefg',
+          label: 'Phone',
+          lastSeen: seen,
+        ),
+        PairedDevice(
+          id: 'b',
+          account: 'w0rk1234abcdefg',
+          label: 'Laptop',
+          lastSeen: seen,
+        ),
+        PairedDevice(
+          id: 'c',
+          account: 'w0rk1234abcdefg',
+          label: 'Tablet',
+          lastSeen: seen,
+        ),
+        PairedDevice(id: 'd', account: 'h0me5678abcdefg'),
+      ],
+    );
+
+    test('the short ID is the first eight characters, in two fours', () {
+      expect(shortId('w0rk1234abcdefg'), 'w0rk·1234');
+      expect(shortId('abc'), 'abc');
+    });
+
+    testWidgets('one library is listed too', (tester) async {
       await show(
         tester,
         ConsoleState(
           dir: '/tmp',
           addr: '127.0.0.1:8099',
           libraryRows: const [
-            ServerLibrary(id: 'w', label: 'Work', entries: 3, bytes: 2097152),
-            ServerLibrary(id: 'h'),
+            ServerLibrary(id: 'w0rk1234abcdefg', label: 'Work', entries: 2),
           ],
           paired: const [
-            PairedDevice(id: 'a', account: 'h', label: 'Phone', lastSeen: seen),
             PairedDevice(
               id: 'b',
-              account: 'w',
+              account: 'w0rk1234abcdefg',
               label: 'Laptop',
               lastSeen: seen,
             ),
-            PairedDevice(
-              id: 'c',
-              account: 'w',
-              label: 'Tablet',
-              lastSeen: seen,
-            ),
-            PairedDevice(id: 'd', account: 'h', label: 'A new device'),
           ],
         ),
       );
-
-      // The second has no name yet, so it is numbered by when it was made.
+      expect(find.text('Libraries'), findsOneWidget);
       expect(find.text('Work'), findsOneWidget);
-      expect(find.text('Library 2'), findsOneWidget);
+      expect(find.text('w0rk·1234'), findsOneWidget);
+      expect(find.text('1 device · 2 entries · 0.0 MB'), findsOneWidget);
+      // Devices are seen through their library, not on the list.
+      expect(find.text('Laptop'), findsNothing);
+    });
+
+    testWidgets('two libraries, one unnamed, each with its counts', (
+      tester,
+    ) async {
+      await show(tester, two);
+      expect(find.text('Work'), findsOneWidget);
+      expect(find.text('Unnamed'), findsOneWidget);
+      expect(find.text('w0rk·1234'), findsOneWidget);
+      expect(find.text('h0me·5678'), findsOneWidget);
       expect(find.text('2 devices · 3 entries · 2.0 MB'), findsOneWidget);
       expect(find.text('1 device · 0 entries · 0.0 MB'), findsOneWidget);
       double y(String text) => tester.getTopLeft(find.text(text)).dy;
-      expect(y('Work'), lessThan(y('Laptop')));
-      expect(y('Tablet'), lessThan(y('Library 2')));
-      expect(y('Library 2'), lessThan(y('Phone')));
-      // The unused code is counted under the library it belongs to.
+      expect(y('Work'), lessThan(y('Unnamed')));
+      for (final device in ['Phone', 'Laptop', 'Tablet']) {
+        expect(find.text(device), findsNothing);
+      }
+    });
+
+    testWidgets('a name is drawn as text', (tester) async {
+      await show(
+        tester,
+        ConsoleState(
+          dir: '/tmp',
+          addr: '127.0.0.1:8099',
+          libraryRows: const [ServerLibrary(id: 'l1', label: '<b>Home</b>')],
+        ),
+      );
+      expect(find.text('<b>Home</b>'), findsOneWidget);
+    });
+
+    testWidgets('opening a library shows its devices; Back returns', (
+      tester,
+    ) async {
+      await show(
+        tester,
+        two,
+        libraryFooter: (library) => Text('footer of ${library.id}'),
+      );
+      await tester.tap(find.text('Unnamed'));
+      await tester.pump();
+
+      // The same header, then the library itself.
+      expect(find.text('SummaReader Sync Server'), findsOneWidget);
+      expect(find.text('Unnamed'), findsOneWidget);
+      expect(find.text('h0me·5678'), findsOneWidget);
+      expect(find.text('Phone'), findsOneWidget);
+      expect(find.text('Laptop'), findsNothing);
       expect(find.text('1 code shown but not used yet'), findsOneWidget);
-      expect(y('Library 2'), lessThan(y('1 code shown but not used yet')));
-      expect(find.text('A new device'), findsNothing);
+      expect(find.text('footer of h0me5678abcdefg'), findsOneWidget);
+      expect(find.text('Status'), findsNothing);
+
+      await tester.tap(find.text('Back'));
+      await tester.pump();
+      expect(find.text('Status'), findsOneWidget);
+      expect(find.text('Phone'), findsNothing);
+      expect(find.text('Work'), findsOneWidget);
+    });
+
+    testWidgets('a library that went while open returns to the list', (
+      tester,
+    ) async {
+      await show(tester, two);
+      await tester.tap(find.text('Work'));
+      await tester.pump();
+      expect(find.text('Laptop'), findsOneWidget);
+      await show(
+        tester,
+        ConsoleState(
+          dir: '/tmp',
+          addr: '127.0.0.1:8099',
+          libraryRows: const [ServerLibrary(id: 'h0me5678abcdefg')],
+        ),
+      );
+      expect(find.text('Status'), findsOneWidget);
+      expect(find.text('Unnamed'), findsOneWidget);
     });
 
     testWidgets('unspent server codes have a line of their own (card 1199)', (
@@ -2310,26 +2419,26 @@ void _librariesGroupTheDevices() {
       expect(cancelled, 1);
     });
 
-    testWidgets('one library: no heading, the list as before', (tester) async {
+    testWidgets('the code button is Connect a library, said under it', (
+      tester,
+    ) async {
       await show(
         tester,
-        ConsoleState(
+        const ConsoleState(
           dir: '/tmp',
           addr: '127.0.0.1:8099',
-          libraryRows: const [ServerLibrary(id: 'w', label: 'Work')],
-          paired: const [
-            PairedDevice(
-              id: 'b',
-              account: 'w',
-              label: 'Laptop',
-              lastSeen: seen,
-            ),
-          ],
+          running: true,
+          serverBinary: '/bin/summareader-sync',
         ),
       );
-      expect(find.text('Laptop'), findsOneWidget);
-      expect(find.text('Work'), findsNothing);
-      expect(find.text('Library 1'), findsNothing);
+      expect(find.text('Connect a library'), findsOneWidget);
+      expect(
+        find.text(
+          'Shows a code a device spends to bring one of its libraries to '
+          'this server.',
+        ),
+        findsOneWidget,
+      );
     });
   });
 }

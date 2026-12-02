@@ -26,8 +26,8 @@ Building any of them is [BUILD.md](BUILD.md).
 **These are two different operations**, and confusing them is the one way to
 end up with a server that answers perfectly and syncs nothing.
 
-**A library's first device** spends a one-time server code. Press **Add this
-server to a device** in the desktop window or on the [web page](#the-web-page):
+**A library's first device** spends a one-time server code. Press **Connect a
+library** in the desktop window or on the [web page](#the-web-page):
 it shows a code as a QR and as text (`ABCD-EFGH`), good once for 15 minutes.
 Scan it, or paste it, in SummaReader on the device whose library should sync
 here; the app spends it on `POST /accounts` with `{"invite": …, "library":
@@ -300,7 +300,7 @@ them it opens on `127.0.0.1:8099` and `~/.local/share/summareader-sync`. If a
 service is already installed, it opens on *that* service's address instead,
 because that is where the server actually is.
 
-![The console: status, counts, the device list, the configuration panel and the three buttons](docs/desktop-window.png)
+![The console: status, counts, the library list, the configuration panel and the three buttons](docs/desktop-window.png)
 
 What it shows and what each control does:
 
@@ -308,7 +308,7 @@ What it shows and what each control does:
 |---|---|
 | **status line** | whether the server is up, on which address, and — when a unit is installed — that systemd is the one running it. Also when there is no server binary to be found, which is the one failure that would otherwise look like a button that does nothing |
 | **counts** | devices, log entries and what the database weighs |
-| **the device list** | every device paired with this server: what it is called, when it was last heard from, and how many entries it has sent. With more than one library on the server the devices are grouped under each library, headed by the name the app gave it (*Library 1*, *Library 2* in the order they were made until it has sent one) and its devices, entries and size; with one there is no heading. The name is the app's and cannot be changed here. Revoked devices stay on the list and say so — a device someone stopped is one they should still be able to see. A device the server has never heard from is not listed or counted: a code that was shown and closed pairs nothing. Those codes are counted under their library (*N codes shown but not used yet*), and server codes not spent yet on a line of their own (*N server codes not used yet*); *Cancel unused codes* forgets both |
+| **Libraries** | every library on the server, also when there is only one: the name the app gave it (*Unnamed* until it has sent one), its short ID (the first eight characters of its id, as `abcd·efgh`, which the app shows for the same library) and its devices, entries and size. A library with no devices left is still listed, since it still holds entries. The name is the app's and cannot be changed here. Pressing a library opens its own view: its short ID, its devices with what each is called, when it was last heard from and how many entries it has sent, and *Back* to the list. Revoked devices stay on that list and say so — a device someone stopped is one they should still be able to see. A device the server has never heard from is not listed or counted: a code that was shown and closed pairs nothing. Those codes are counted in their library's view (*N codes shown but not used yet*), and server codes not spent yet under the library list (*N server codes not used yet*); *Cancel unused codes* there forgets both |
 | **Web page password** | under *How it is reached*: the [web page](#the-web-page)'s password, which is the operator token in the config file. Hidden until *Show*; *Copy* puts it on the clipboard for a minute; *Change* writes a new one to the file and restarts a server the window runs (its own, or the unit), so a browser logged in with the old one is asked again. *Copy web page address* and *Open web page* sit on the same row (on a system service's page, on a row of their own): the address is `https://` and the bind host, or the first LAN address when bound to `0.0.0.0`; they are hidden while the server is stopped or has no certificate |
 | **Address** | the bind address and port. Loopback and `0.0.0.0` are offered first because they are the two *decisions*; after them, every address this machine actually answers on, labelled with its interface. Changing either restarts the server, writes the [config file](#configuration), and rewrites the unit when there is one — both, because a unit and a config that disagree are worse than either |
 | **Data directory** | where the database is. Set with `--dir` at launch; not editable here |
@@ -319,7 +319,7 @@ What it shows and what each control does:
 | **Open PocketBase dashboard** | PocketBase's admin interface, which is the real one — see [Administration](#administration) |
 | **Delete synced data** | at the bottom of the Status page, the same control as on the [web page](#the-web-page), for the server the window shows: its own, or the system service at its link. Not drawn while the server is stopped or has no certificate yet, because the server does not serve it over plain http |
 | **Settings** | under *How it is reached*, for the window's own server: what it runs with and which of it may change, as on the web page. The address and port are left out, because the *Address* control above edits them and restarts the server. Changes take effect at the next restart. Not drawn while the server is stopped or has no certificate yet, for the same reason as *Delete synced data* |
-| **Add this server to a device** | asks the server for a one-time code and shows it as a QR code and as text, with when it runs out and a menu of which address to put in the QR. Off while the window's own server is stopped, which says *Start the server to add a device.* See [the first device](#the-first-device-and-every-one-after-it) |
+| **Connect a library** | asks the server for a one-time code and shows it as a QR code and as text, with when it runs out and a menu of which address to put in the QR. A device spends it to bring one of its libraries here; it always makes a new library. Off while the window's own server is stopped, which says *Start the server to connect a library.* See [the first device](#the-first-device-and-every-one-after-it) |
 
 **The console supervises the server as a child process rather than embedding
 it.** It runs the same argv the systemd unit runs — one function produces both,
@@ -364,8 +364,8 @@ on a device that has it.
 
 A server with no console beside it — in a container, in Kubernetes, on a box
 in a cupboard — serves the console's own screens at its bare address, built
-for the browser: the server's status and counts, pairing, the device list,
-and **Delete synced data**. `/pair`, the old address, redirects there.
+for the browser: the server's status and counts, pairing, the libraries and
+their devices, and **Delete synced data**. `/pair`, the old address, redirects there.
 
 ```
 https://<server>:8099/
@@ -420,7 +420,7 @@ the console reach a local server under `--insecure-http`; from anywhere else
 they answer 404 as well, so the operator token never crosses the network in
 the clear.
 
-**Add this server to a device** shows a one-time server code and the
+**Connect a library** shows a one-time server code and the
 fingerprint, as the window does: a device spends it to make its library here
 (see [the first device](#the-first-device-and-every-one-after-it)). Like the
 window's, the code carries no key and no token: a device that should join a
@@ -732,7 +732,7 @@ without a new code. A device stored by a private IP address cannot get that
 trust, keeps asking about the fingerprint, and needs a new pairing code.
 
 **First device.** Open `https://<address>/`, type the operator token
-and press *Add this server to a device*; scan the QR from the app. See
+and press *Connect a library*; scan the QR from the app. See
 [The web page](#the-web-page).
 
 ## Administration

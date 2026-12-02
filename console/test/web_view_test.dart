@@ -66,12 +66,12 @@ void main() {
     expect(count, 1);
   });
 
-  testWidgets('the footer is drawn after the devices', (tester) async {
+  testWidgets('the footer is drawn after the libraries', (tester) async {
     await _show(tester, _web(), footer: const Text('X'));
     expect(find.text('X'), findsOneWidget);
     expect(
       tester.getTopLeft(find.text('X')).dy,
-      greaterThan(tester.getTopLeft(find.text('Devices')).dy),
+      greaterThan(tester.getTopLeft(find.text('Libraries')).dy),
     );
   });
 

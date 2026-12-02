@@ -119,7 +119,7 @@ type inviteResponse struct {
 	Fingerprint string `json:"fingerprint,omitempty"`
 }
 
-// handleIssueInvite is *Add this server to a device*, on both screens. Issuing
+// handleIssueInvite is *Connect a library*, on both screens. Issuing
 // another does not cancel the ones before it.
 func handleIssueInvite(e *core.RequestEvent) error {
 	noStore(e)

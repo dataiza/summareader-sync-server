@@ -228,7 +228,7 @@ void main() {
     expect(removed, ['u2']);
   });
 
-  testWidgets('the page heads each library with its name (card 1197)', (
+  testWidgets('the page lists each library by its name (card 1201)', (
     tester,
   ) async {
     final server = _Server()
@@ -260,7 +260,11 @@ void main() {
     await _login(tester, 'good');
     // As text: a name is whatever somebody typed.
     expect(find.text('<b>Home</b>'), findsOneWidget);
-    expect(find.text('Library 2'), findsOneWidget);
+    expect(find.text('Unnamed'), findsOneWidget);
+    expect(find.text('Laptop'), findsNothing);
+    await tester.tap(find.text('Unnamed'));
+    await tester.pump();
+    expect(find.text('Laptop'), findsOneWidget);
   });
 
   testWidgets('the wrong password is refused and forgotten', (tester) async {
@@ -273,7 +277,7 @@ void main() {
   testWidgets('the right one opens the page', (tester) async {
     final h = await _open(tester);
     await _login(tester, 'good');
-    expect(find.text('Devices'), findsOneWidget);
+    expect(find.text('Libraries'), findsOneWidget);
     expect(find.text('Phone'), findsOneWidget);
     expect(find.text('Laptop'), findsOneWidget);
     final kept = Session.decode(h.saves.last)!;
@@ -351,7 +355,7 @@ void main() {
     final h = await _open(tester);
     await _login(tester, 'good');
     h.clock = _t.add(const Duration(minutes: 1));
-    await tester.tap(find.text('Devices'));
+    await tester.tap(find.text('Libraries'));
     expect(Session.decode(h.saves.last)!.last, h.clock);
   });
 
@@ -435,7 +439,7 @@ void main() {
       );
     final h = await _open(tester, server: server);
     await _login(tester, 'good');
-    await tester.tap(find.text('Add this server to a device'));
+    await tester.tap(find.text('Connect a library'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
     expect(server.posts.single.$1, '/operator/invites');
@@ -460,7 +464,7 @@ void main() {
     await _open(tester, server: server);
     await _login(tester, 'good');
     server.password = 'changed';
-    await tester.tap(find.text('Add this server to a device'));
+    await tester.tap(find.text('Connect a library'));
     await tester.pump();
     await tester.pump();
     expect(find.text('Continue'), findsOneWidget);
@@ -474,7 +478,7 @@ void main() {
       ..pairAnswer = (500, {'error': 'could not make a code'});
     await _open(tester, server: server);
     await _login(tester, 'good');
-    await tester.tap(find.text('Add this server to a device'));
+    await tester.tap(find.text('Connect a library'));
     await tester.pump();
     await tester.pump();
     expect(find.text('could not make a code'), findsOneWidget);

@@ -303,6 +303,7 @@ class ConsoleView extends StatefulWidget {
     this.systemSettings,
     this.reachedExtra,
     this.footer,
+    this.libraryFooter,
   });
 
   final ConsoleState state;
@@ -380,6 +381,10 @@ class ConsoleView extends StatefulWidget {
   /// has to add that the view cannot know about.
   final Widget? footer;
 
+  /// Drawn at the end of a library's own view, for what the host can do to
+  /// that library and this view cannot: deleting it from the server.
+  final Widget Function(ServerLibrary library)? libraryFooter;
+
   @override
   State<ConsoleView> createState() => _ConsoleViewState();
 }
@@ -413,11 +418,21 @@ class _ConsoleViewState extends State<ConsoleView> {
   /// Whether the web page password is drawn in the clear.
   bool _showPassword = false;
 
+  /// The library whose own view is up, by its id, or null for the list.
+  /// Looked up afresh on every build, so a library deleted while it is open
+  /// drops back to the list rather than drawing what is gone.
+  String? _library;
+
   ConsoleState get state => widget.state;
 
   @override
-  Widget build(BuildContext context) =>
-      _settings ? _settingsPage() : _mainPage();
+  Widget build(BuildContext context) {
+    if (_settings) return _settingsPage();
+    for (final library in state.libraryRows) {
+      if (library.id == _library) return _libraryPage(library);
+    }
+    return _mainPage();
+  }
 
   /// The window: what is true right now, and who is paired with it.
   ///
@@ -429,8 +444,7 @@ class _ConsoleViewState extends State<ConsoleView> {
   Widget _mainPage() => _page([
     _topBar(
       'SummaReader Sync Server',
-      'Your own library, on your own machine. Nothing here can read what it '
-          'holds.',
+      _tagline,
       // A button, not a menu. It was a MenuAnchor holding exactly one item,
       // which is a menu that should not exist — and the app spells this same
       // control as a plain pill: label, Icons.tune, and a Close beside the
@@ -450,9 +464,56 @@ class _ConsoleViewState extends State<ConsoleView> {
             ),
     ),
     _status(),
-    _devices(),
+    _libraries(),
     ?widget.footer,
   ]);
+
+  static const _tagline =
+      'Your own library, on your own machine. Nothing here can read what it '
+      'holds.';
+
+  /// One library: the same header as the list, with Back where the menu
+  /// was, then its devices and its unused codes, and whatever the host adds.
+  Widget _libraryPage(ServerLibrary library) => _page([
+    _topBar(
+      'SummaReader Sync Server',
+      _tagline,
+      trailing: PillButton(
+        label: 'Back',
+        icon: Icons.arrow_back,
+        height: 36,
+        onTap: () => setState(() => _library = null),
+      ),
+    ),
+    _section(
+      _libraryName(library),
+      _libraryCounts(library),
+      _card([
+        // Selectable, to be compared with what the app shows or pasted.
+        _row(
+          'Short ID',
+          SelectableText(
+            shortId(library.id),
+            style: Ar.bodyStyle(13, color: Ar.dim(0.75)),
+          ),
+        ),
+        ..._deviceGroup(_devicesOf(library)),
+      ]),
+    ),
+    ?widget.libraryFooter?.call(library),
+  ]);
+
+  /// The app's name for it, or Unnamed until the app sends one. Drawn as
+  /// text and nothing else: it is whatever somebody typed.
+  String _libraryName(ServerLibrary library) =>
+      library.label.isEmpty ? 'Unnamed' : library.label;
+
+  Iterable<PairedDevice> _devicesOf(ServerLibrary library) =>
+      state.paired.where((d) => d.account == library.id);
+
+  String _libraryCounts(ServerLibrary library) =>
+      '${plural(_devicesOf(library).where((d) => d.paired).length, 'device')}'
+      ' · ${plural(library.entries, 'entry')} · ${megabytes(library.bytes)}';
 
   Widget _settingsPage() => _page([
     _topBar(
@@ -890,75 +951,38 @@ class _ConsoleViewState extends State<ConsoleView> {
               ),
             ],
           ),
-          if (stopped) ...[
-            const SizedBox(height: 8),
-            Text(
-              'Start the server to add a device.',
-              style: Ar.bodyStyle(12.5, color: Ar.dim(0.6)),
-            ),
-          ],
+          const SizedBox(height: 8),
+          Text(
+            stopped ? 'Start the server to connect a library.' : addButtonHint,
+            style: Ar.bodyStyle(12.5, color: Ar.dim(0.6)),
+          ),
         ],
       ),
     );
   }
 
-  /// Every paired device is listed, revoked ones included: a device that has
-  /// been stopped is something whoever stopped it should still be able to see.
-  /// A code nobody has used yet is not a device: closing the dialog does not
-  /// pair anything, so those are counted under the list and can be cancelled.
+  /// Every library on the server, also when there is only one: its name, its
+  /// short ID and its counts, and a press opens it. Devices are seen through
+  /// their library. A library with no devices left is listed all the same,
+  /// since it still holds entries. Card 1201.
   ///
-  /// With more than one library each heads its own devices, by the name the
-  /// app gave it or by its place in the order they were made, so a server
-  /// holding several says which devices sync which. One library needs no
-  /// heading. The name is drawn as text and nothing else: it is whatever
-  /// somebody typed. Card 1197.
-  Widget _devices() {
-    final libraries = state.libraryRows;
-    final grouped = libraries.length > 1;
+  /// Devices of no listed library — a server from before libraries were
+  /// listed — are drawn under the list as the page drew them then.
+  Widget _libraries() {
     final dim = Ar.bodyStyle(13.5, color: Ar.dim(0.6));
-    Iterable<PairedDevice> on(ServerLibrary library) =>
-        state.paired.where((d) => d.account == library.id);
-    List<Widget> group(Iterable<PairedDevice> rows) {
-      final paired = [
-        for (final d in rows)
-          if (d.paired) d,
-      ];
-      final unused = rows.where((d) => d.unused).length;
-      return [
-        if (paired.isEmpty)
-          Text('No devices paired yet.', style: dim)
-        else
-          for (final device in paired) _deviceRow(device),
-        if (unused > 0)
-          Text('${plural(unused, 'code')} shown but not used yet', style: dim),
-      ];
-    }
-
+    final ids = {for (final library in state.libraryRows) library.id};
+    final loose = [
+      for (final d in state.paired)
+        if (!ids.contains(d.account)) d,
+    ];
     return _section(
-      'Devices',
-      'Who is paired with this server, and when each was last heard from.',
+      'Libraries',
+      'Each library this server holds, and the devices that sync it.',
       _card([
-        if (!grouped)
-          ...group(state.paired)
-        else
-          for (final (i, library) in libraries.indexed) ...[
-            Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  library.label.isEmpty ? 'Library ${i + 1}' : library.label,
-                  style: Ar.bodyStyle(15, weight: FontWeight.w600),
-                ),
-                Text(
-                  '${plural(on(library).where((d) => d.paired).length, 'device')}'
-                  ' · ${plural(library.entries, 'entry')} · '
-                  '${megabytes(library.bytes)}',
-                  style: Ar.bodyStyle(12.5, color: Ar.dim(0.6)),
-                ),
-              ],
-            ),
-            ...group(on(library)),
-          ],
+        if (state.libraryRows.isEmpty && loose.isEmpty)
+          Text('No libraries yet.', style: dim),
+        for (final library in state.libraryRows) _libraryRow(library),
+        if (loose.isNotEmpty) ..._deviceGroup(loose),
         // Counted apart from the device tokens, which belong to a library:
         // a server code belongs to none until it is spent. Card 1199.
         if (state.invites > 0)
@@ -974,6 +998,62 @@ class _ConsoleViewState extends State<ConsoleView> {
           ),
       ]),
     );
+  }
+
+  Widget _libraryRow(ServerLibrary library) => InkWell(
+    borderRadius: BorderRadius.circular(Ar.radiusMd),
+    onTap: () => setState(() => _library = library.id),
+    child: Row(
+      children: [
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Wrap(
+                spacing: 10,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  Text(
+                    _libraryName(library),
+                    style: Ar.bodyStyle(15, weight: FontWeight.w600),
+                  ),
+                  Text(
+                    shortId(library.id),
+                    style: Ar.bodyStyle(12.5, color: Ar.dim(0.6)),
+                  ),
+                ],
+              ),
+              Text(
+                _libraryCounts(library),
+                style: Ar.bodyStyle(12.5, color: Ar.dim(0.6)),
+              ),
+            ],
+          ),
+        ),
+        Icon(Icons.chevron_right, color: Ar.dim(0.5)),
+      ],
+    ),
+  );
+
+  /// Every paired device is listed, revoked ones included: a device that has
+  /// been stopped is something whoever stopped it should still be able to see.
+  /// A code nobody has used yet is not a device: closing the dialog does not
+  /// pair anything, so those are counted under the list.
+  List<Widget> _deviceGroup(Iterable<PairedDevice> rows) {
+    final dim = Ar.bodyStyle(13.5, color: Ar.dim(0.6));
+    final paired = [
+      for (final d in rows)
+        if (d.paired) d,
+    ];
+    final unused = rows.where((d) => d.unused).length;
+    return [
+      if (paired.isEmpty)
+        Text('No devices paired yet.', style: dim)
+      else
+        for (final device in paired) _deviceRow(device),
+      if (unused > 0)
+        Text('${plural(unused, 'code')} shown but not used yet', style: dim),
+    ];
   }
 
   Widget _deviceRow(PairedDevice device) {

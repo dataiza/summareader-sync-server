@@ -5,6 +5,8 @@ release workflow refuses to publish without a section here that names it.
 
 ## Unreleased
 
+- The window and the web page list every library on the server, also when there is only one: its name (*Unnamed* until the app sends one), its short ID (the first eight characters of its id, as `abcd·efgh`, the same the app shows) and its devices, entries and size. Pressing a library opens its own view with its devices and its unused codes, and *Back* returns to the list. The page-wide device list is gone; *Cancel unused codes* stays under the list.
+- *Add this server to a device* is now *Connect a library*, with a line under it saying what the code does: a device spends it to bring one of its libraries to the server.
 - `GET /devices` carries `account_id`, the library the calling device syncs, so the app can show the library's short ID for a library that started syncing before `POST /accounts` said so.
 
 ## 4.0.0
