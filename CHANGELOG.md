@@ -3,8 +3,9 @@
 The version a release is tagged with is the one in `version.go`, and the
 release workflow refuses to publish without a section here that names it.
 
-## Unreleased
+## 4.4.0
 
+- **Configuration › Bind address folds back.** *Fewer addresses* follows *Other addresses* once the full list is open.
 - `POST /blob-batch` takes up to 100 pictures (20 MB together) as `{"blobs":[{"name","payload"}]}` and answers `{"count": N}`, syncing their files together and committing their rows in one transaction; on a networked volume that measured 3 ms a picture against 18 ms for six single uploads at once. `PUT /blob/{name}` is unchanged.
 
 ## 4.3.0

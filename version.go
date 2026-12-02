@@ -17,7 +17,7 @@ import (
 //
 // Bump it in the same commit as the CHANGELOG section it names, and tag that
 // commit `v<version>`.
-const version = "4.3.0"
+const version = "4.4.0"
 
 // Where the build came from, when there is anything to say.
 //
