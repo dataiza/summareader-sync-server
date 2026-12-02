@@ -436,6 +436,43 @@ void main() {
     }
   });
 
+  // Docker and cluster bridges made the row a wall of chips nobody binds to.
+  testWidgets('Bind address shows the usual choices, the rest on request', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: ConsoleView(
+            state: ConsoleState(
+              dir: '/data',
+              addr: '0.0.0.0:8099',
+              hosts: bindHosts('0.0.0.0', const [
+                LanAddr('10.10.20.1', 'enp7s0'),
+                LanAddr('10.30.0.100', 'enp5s0f0'),
+                LanAddr('172.17.0.1', 'docker0'),
+              ]),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('Configuration'));
+    await tester.pumpAndSettle();
+
+    for (final shown in ['127.0.0.1', '0.0.0.0', '10.10.20.1 (enp7s0)']) {
+      expect(find.text(shown), findsOneWidget);
+    }
+    expect(find.text('10.30.0.100 (enp5s0f0)'), findsNothing);
+    expect(find.text('172.17.0.1 (docker0)'), findsNothing);
+
+    await tester.tap(find.text('Other addresses'));
+    await tester.pump();
+    expect(find.text('10.30.0.100 (enp5s0f0)'), findsOneWidget);
+    expect(find.text('172.17.0.1 (docker0)'), findsOneWidget);
+    expect(find.text('Other addresses'), findsNothing);
+  });
+
   test('the window offers Delete synced data for its own server', () {
     Uri? own(bool running, String? fp, [String addr = '127.0.0.1:8099']) =>
         ownServerUri(running: running, fingerprint: fp, addr: addr);

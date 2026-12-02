@@ -421,6 +421,10 @@ class _ConsoleViewState extends State<ConsoleView> {
   /// Whether the web page password is drawn in the clear.
   bool _showPassword = false;
 
+  /// Whether the Bind address row shows every address, or only the two
+  /// decisions, the current one and the machine's usual address.
+  bool _allBinds = false;
+
   /// The library whose own view is up, by its id, or null for the list.
   /// Looked up afresh on every build, so a library deleted while it is open
   /// drops back to the list rather than drawing what is gone.
@@ -1142,6 +1146,20 @@ class _ConsoleViewState extends State<ConsoleView> {
       ),
   ];
 
+  /// A machine running docker or a cluster answers on a dozen bridges nobody
+  /// binds to, so the row starts with what is actually chosen between: the
+  /// two decisions, the current bind, and the first address on a real
+  /// interface — the list arrives physical first, so that is the usual one.
+  bool _usualBind(LanAddr candidate, String host) =>
+      candidate.ip == host ||
+      candidate.ip == '127.0.0.1' ||
+      candidate.ip == '0.0.0.0' ||
+      candidate ==
+          state.hosts.firstWhere(
+            (h) => h.iface.isNotEmpty,
+            orElse: () => const LanAddr(''),
+          );
+
   Widget _address() {
     final (host, port) = splitBind(state.addr);
     return _section(
@@ -1172,12 +1190,19 @@ class _ConsoleViewState extends State<ConsoleView> {
             alignment: WrapAlignment.end,
             children: [
               for (final candidate in state.hosts)
-                Segment(
-                  label: candidate.toString(),
-                  selected: candidate.ip == host,
-                  onTap: widget.onBind == null
-                      ? null
-                      : () => widget.onBind!(candidate.ip),
+                if (_allBinds || _usualBind(candidate, host))
+                  Segment(
+                    label: candidate.toString(),
+                    selected: candidate.ip == host,
+                    onTap: widget.onBind == null
+                        ? null
+                        : () => widget.onBind!(candidate.ip),
+                  ),
+              if (!_allBinds && !state.hosts.every((h) => _usualBind(h, host)))
+                PillButton(
+                  label: 'Other addresses',
+                  height: 32,
+                  onTap: () => setState(() => _allBinds = true),
                 ),
             ],
           ),
