@@ -1200,6 +1200,12 @@ class _ConsoleViewState extends State<ConsoleView> {
                   height: 32,
                   onTap: () => setState(() => _allBinds = true),
                 ),
+              if (_allBinds && !state.hosts.every((h) => _usualBind(h, host)))
+                PillButton(
+                  label: 'Fewer addresses',
+                  height: 32,
+                  onTap: () => setState(() => _allBinds = false),
+                ),
             ],
           ),
           hint:

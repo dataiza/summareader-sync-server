@@ -471,6 +471,14 @@ void main() {
     expect(find.text('10.30.0.100 (enp5s0f0)'), findsOneWidget);
     expect(find.text('172.17.0.1 (docker0)'), findsOneWidget);
     expect(find.text('Other addresses'), findsNothing);
+
+    await tester.ensureVisible(find.text('Fewer addresses'));
+    await tester.tap(find.text('Fewer addresses'));
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(find.text('10.30.0.100 (enp5s0f0)'), findsNothing);
+    expect(find.text('172.17.0.1 (docker0)'), findsNothing);
+    expect(find.text('Fewer addresses'), findsNothing);
+    expect(find.text('Other addresses'), findsOneWidget);
   });
 
   test('the window offers Delete synced data for its own server', () {
