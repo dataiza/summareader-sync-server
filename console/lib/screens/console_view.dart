@@ -443,8 +443,8 @@ class _ConsoleViewState extends State<ConsoleView> {
   /// the window with.
   Widget _mainPage() => _page([
     _topBar(
-      'SummaReader Sync Server',
-      _tagline,
+      consoleTitle,
+      consoleTagline,
       // A button, not a menu. It was a MenuAnchor holding exactly one item,
       // which is a menu that should not exist — and the app spells this same
       // control as a plain pill: label, Icons.tune, and a Close beside the
@@ -468,16 +468,12 @@ class _ConsoleViewState extends State<ConsoleView> {
     ?widget.footer,
   ]);
 
-  static const _tagline =
-      'Your own library, on your own machine. Nothing here can read what it '
-      'holds.';
-
   /// One library: the same header as the list, with Back where the menu
   /// was, then its devices and its unused codes, and whatever the host adds.
   Widget _libraryPage(ServerLibrary library) => _page([
     _topBar(
-      'SummaReader Sync Server',
-      _tagline,
+      consoleTitle,
+      consoleTagline,
       trailing: PillButton(
         label: 'Back',
         icon: Icons.arrow_back,
@@ -635,58 +631,8 @@ class _ConsoleViewState extends State<ConsoleView> {
     ),
   );
 
-  /// The title, the line under it, and whatever the page hangs either side of
-  /// them: the menu on the window, Back on Settings.
-  /// The title, the sentence under it, and the one control the page carries.
-  ///
-  /// One slot rather than two. There was a `leading` as well, used by exactly
-  /// one page to put its Close on the far side from the Configuration button
-  /// that opened it; a header with two places to put one control is a header
-  /// where the control ends up in both.
-  Widget _topBar(String title, String blurb, {Widget? trailing}) => Padding(
-    padding: const EdgeInsets.only(bottom: 26),
-    child: Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Flexible(
-                    child: Text(
-                      title,
-                      overflow: TextOverflow.ellipsis,
-                      style: Ar.headingStyle(32, forText: title),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  // Small and quiet, but present, exactly as the app does it:
-                  // "which one am I running" should not need a menu, and this
-                  // window has no About to put it in.
-                  Padding(
-                    padding: const EdgeInsets.only(top: 12),
-                    child: Text(
-                      consoleVersion,
-                      style: Ar.bodyStyle(12, color: Ar.dim(0.45)),
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 6),
-              Text(blurb, style: Ar.bodyStyle(13.5, color: Ar.dim(0.6))),
-            ],
-          ),
-        ),
-        if (trailing != null) ...[
-          const SizedBox(width: 14),
-          Padding(padding: const EdgeInsets.only(top: 6), child: trailing),
-        ],
-      ],
-    ),
-  );
+  Widget _topBar(String title, String blurb, {Widget? trailing}) =>
+      ConsoleHeader(title: title, blurb: blurb, trailing: trailing);
 
   /// The top bar's menu.
   /// The program itself, as opposed to the server it supervises.
@@ -1390,6 +1336,97 @@ class _ConsoleViewState extends State<ConsoleView> {
         ),
     ]),
   );
+}
+
+const consoleTitle = 'SummaReader Sync Server';
+
+const consoleTagline =
+    'Your own library, on your own machine. Nothing here can read what it '
+    'holds.';
+
+/// The title, the sentence under it, and the one control the page carries:
+/// the console's own name, version and tagline unless told otherwise. Public
+/// so the web page's login screen draws the same header as the page behind
+/// it.
+///
+/// One slot rather than two. There was a `leading` as well, used by exactly
+/// one page to put its Close on the far side from the Configuration button
+/// that opened it; a header with two places to put one control is a header
+/// where the control ends up in both.
+class ConsoleHeader extends StatelessWidget {
+  const ConsoleHeader({
+    super.key,
+    this.title = consoleTitle,
+    this.blurb = consoleTagline,
+    this.trailing,
+  });
+
+  final String title;
+  final String blurb;
+  final Widget? trailing;
+
+  @override
+  Widget build(BuildContext context) {
+    final words = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        // Wrapped, not cut. The title was one line with an ellipsis, which on
+        // a phone or a narrow browser window left "SummaR…" of it: the owner
+        // reported the header missing. Now it breaks between words, and the
+        // version follows it.
+        Wrap(
+          spacing: 8,
+          children: [
+            Text(title, style: Ar.headingStyle(32, forText: title)),
+            // Small and quiet, but present, exactly as the app does it:
+            // "which one am I running" should not need a menu, and this
+            // window has no About to put it in.
+            Padding(
+              padding: const EdgeInsets.only(top: 12),
+              child: Text(
+                consoleVersion,
+                style: Ar.bodyStyle(12, color: Ar.dim(0.45)),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 6),
+        Text(blurb, style: Ar.bodyStyle(13.5, color: Ar.dim(0.6))),
+      ],
+    );
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 26),
+      child: LayoutBuilder(
+        // On a narrow page the control goes under the words, so the title
+        // has the whole width: beside it, "SummaReader" alone did not fit a
+        // phone and broke in the middle.
+        builder: (context, box) => box.maxWidth < narrowWindow
+            ? Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  words,
+                  if (trailing case final trailing?) ...[
+                    const SizedBox(height: 12),
+                    trailing,
+                  ],
+                ],
+              )
+            : Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(child: words),
+                  if (trailing case final trailing?) ...[
+                    const SizedBox(width: 14),
+                    Padding(
+                      padding: const EdgeInsets.only(top: 6),
+                      child: trailing,
+                    ),
+                  ],
+                ],
+              ),
+      ),
+    );
+  }
 }
 
 /// Takes what was typed when the field is left, not only when Enter is

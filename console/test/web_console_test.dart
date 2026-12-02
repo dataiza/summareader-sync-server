@@ -8,6 +8,7 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:summareader_sync_console/screens/pairing.dart';
 import 'package:summareader_sync_console/screens/session.dart';
+import 'package:summareader_sync_console/screens/version.dart';
 import 'package:summareader_sync_console/screens/web_console.dart';
 
 final _t = DateTime.fromMillisecondsSinceEpoch(1764500000000);
@@ -272,6 +273,19 @@ void main() {
     await tester.tap(find.text('Unnamed'));
     await tester.pump();
     expect(find.text('Laptop'), findsOneWidget);
+  });
+
+  testWidgets('the login screen has the page\'s own header', (tester) async {
+    await _open(tester);
+    expect(find.text('SummaReader Sync Server'), findsOneWidget);
+    expect(find.text(consoleVersion), findsOneWidget);
+    expect(find.textContaining('Your own library'), findsOneWidget);
+    double y(Finder f) => tester.getTopLeft(f).dy;
+    expect(y(find.text(consoleVersion)), lessThan(y(find.byType(TextField))));
+  });
+
+  test('the tab is named with the version', () {
+    expect(pageTitle, 'SummaReader Sync Server $consoleVersion');
   });
 
   testWidgets('the wrong password is refused and forgotten', (tester) async {

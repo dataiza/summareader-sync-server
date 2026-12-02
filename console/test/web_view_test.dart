@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:qr_flutter/qr_flutter.dart';
@@ -6,6 +7,7 @@ import 'package:summareader_sync_console/screens/api.dart';
 import 'package:summareader_sync_console/screens/console_view.dart';
 import 'package:summareader_sync_console/screens/pairing.dart';
 import 'package:summareader_sync_console/screens/pairing_dialogs.dart';
+import 'package:summareader_sync_console/screens/version.dart';
 import 'package:summareader_ui/summareader_ui.dart';
 
 ConsoleState _web({List<PairedDevice> paired = const []}) => ConsoleState(
@@ -74,6 +76,34 @@ void main() {
       greaterThan(tester.getTopLeft(find.text('Libraries')).dy),
     );
   });
+
+  // The owner saw no title on the page. On a phone, or a browser window
+  // narrower than about 660 pixels, the title was cut to "SummaR…": the
+  // text is found, so a test looking for it passed, but most of it was not
+  // drawn. Whole, at every width.
+  for (final width in [320.0, 380.0, 600.0, 1280.0]) {
+    testWidgets('the whole title and the version are drawn at $width', (
+      tester,
+    ) async {
+      tester.view.physicalSize = Size(width, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await _show(tester, _web(), onLogout: () {});
+      final title = find.text('SummaReader Sync Server');
+      expect(title, findsOneWidget);
+      expect(
+        tester.renderObject<RenderParagraph>(title).didExceedMaxLines,
+        isFalse,
+      );
+      expect(find.text(consoleVersion), findsOneWidget);
+      expect(tester.getTopLeft(title).dy, lessThan(80));
+      // On a phone the control goes under the title, which then has the
+      // whole width: below 600 of column, inside the page's 26 a side.
+      final logout = tester.getTopLeft(find.text('Log out')).dy;
+      final under = logout > tester.getBottomLeft(title).dy;
+      expect(under, width - 52 < 600);
+    });
+  }
 
   testWidgets('the page fits a phone', (tester) async {
     tester.view.physicalSize = const Size(360, 800);

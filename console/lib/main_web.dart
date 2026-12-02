@@ -3,6 +3,7 @@ import 'package:http/http.dart' as http;
 import 'package:summareader_ui/summareader_ui.dart';
 import 'package:web/web.dart' as web;
 
+import 'screens/version.dart';
 import 'screens/web_console.dart';
 
 /// The key the page before this one kept its password under, kept so a
@@ -19,7 +20,8 @@ void main() {
 
   runApp(
     MaterialApp(
-      title: 'SummaReader Sync Server',
+      // MaterialApp sets the document's title from this.
+      title: pageTitle,
       debugShowCheckedModeBanner: false,
       theme: Ar.themeData(brightness),
       home: Scaffold(

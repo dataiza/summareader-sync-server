@@ -402,16 +402,15 @@ class _WebConsoleState extends State<WebConsole> with WidgetsBindingObserver {
     child: SingleChildScrollView(
       padding: const EdgeInsets.all(26),
       child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 420),
+        // Wide enough for the header's title and version on one line.
+        constraints: const BoxConstraints(maxWidth: 540),
         child: AutofillGroup(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(
-                'SummaReader Sync Server',
-                style: Ar.headingStyle(28, forText: 'SummaReader Sync Server'),
-              ),
-              const SizedBox(height: 18),
+              // The page's own header, so the version shows before the
+              // password is typed.
+              const ConsoleHeader(),
               Text('Operator password', style: Ar.bodyStyle(14)),
               const SizedBox(height: 8),
               TextField(

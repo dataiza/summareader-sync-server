@@ -371,6 +371,9 @@ their devices, and **Delete synced data**. `/pair`, the old address, redirects t
 https://<server>:8099/
 ```
 
+The login screen and the page carry the console's header, with the server's
+version beside its name, and the browser tab is named with the version too.
+
 It is there only when an operator token is set (`SUMMAREADER_OPERATOR_TOKEN`
 or `operator_token`), and that token is the password the page asks for. A
 server the desktop window started always has one: the web page password is in
