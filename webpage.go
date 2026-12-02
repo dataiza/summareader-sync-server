@@ -43,7 +43,7 @@ const webCSP = "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-
 // them would either shadow an API route or be shadowed by it, so a bundle that
 // has one is refused at start rather than half served.
 var reservedTopLevel = []string{
-	"append", "append-batch", "from", "blob", "subscribe", "wipe", "enroll",
+	"append", "append-batch", "from", "blob", "blob-batch", "subscribe", "wipe", "enroll",
 	"accounts", "recovery", "join", "events", "devices", "revoke", "rename",
 	"operator", "pair", "instance", "metrics", "overview", "api", "_",
 }

@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -96,22 +97,53 @@ func validBlobName(name string) bool {
 	return true
 }
 
-// writeBlobFile puts data at the blob's path, whole or not at all.
+// writeBlobFiles puts each blob's payload at its path, each whole or not at
+// all, and returns once every file and the directory naming them are on the
+// disk.
 //
-// The directory is synced after the rename as well as the file before it:
-// otherwise a power cut can lose the rename after the row that names the file
-// has been committed. Windows cannot sync a directory and does not need to,
-// so a failure there is ignored.
-func writeBlobFile(app core.App, accountID, name string, data []byte) error {
+// The directory is synced after the renames as well as each file before its
+// own: otherwise a power cut can lose a rename after the row that names the
+// file has been committed. Windows cannot sync a directory and does not need
+// to, so a failure there is ignored.
+//
+// The files are written at the same time, and the directory synced once for
+// all of them. On a networked volume a sync costs about 40 ms whatever it
+// carries, and syncs issued together share one journal commit: fifty in a row
+// took 59 ms a picture on the cluster's volume, fifty at once 3 ms. Card 1223.
+//
+// A file that fails leaves the others in place, renamed or not; whichever have
+// no row are the sweep's.
+//
+// ponytail: one goroutine per file, bounded by maxBlobBatch.
+func writeBlobFiles(app core.App, accountID string, blobs []blobUpload) error {
 	dir := filepath.Join(blobsDir(app), accountID)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
+	errs := make([]error, len(blobs))
+	var wg sync.WaitGroup
+	for i, blob := range blobs {
+		wg.Go(func() { errs[i] = writeOneBlobFile(dir, blob.Name, blob.Payload) })
+	}
+	wg.Wait()
+	if err := errors.Join(errs...); err != nil {
+		return err
+	}
+	if d, err := os.Open(dir); err == nil {
+		_ = d.Sync()
+		d.Close()
+	}
+	return nil
+}
+
+// writeOneBlobFile writes to a temporary name, syncs it and renames it into
+// place. The directory is the caller's to sync.
+func writeOneBlobFile(dir, name, payload string) error {
 	tmp, err := os.CreateTemp(dir, ".upload-*")
 	if err != nil {
 		return err
 	}
-	_, err = tmp.Write(data)
+	_, err = tmp.WriteString(payload)
 	if err == nil {
 		err = tmp.Sync()
 	}
@@ -123,13 +155,8 @@ func writeBlobFile(app core.App, accountID, name string, data []byte) error {
 	}
 	if err != nil {
 		os.Remove(tmp.Name())
-		return err
 	}
-	if d, err := os.Open(dir); err == nil {
-		_ = d.Sync()
-		d.Close()
-	}
-	return nil
+	return err
 }
 
 func blobRowExists(app core.App, accountID, name string) (bool, error) {
@@ -348,7 +375,7 @@ func migrateBlobRow(app core.App, record *core.Record) bool {
 			"account", account, "id", record.Id)
 		return false
 	}
-	if err := writeBlobFile(app, account, name, []byte(payload)); err != nil {
+	if err := writeBlobFiles(app, account, []blobUpload{{name, payload}}); err != nil {
 		app.Logger().Error("could not move a picture to its file", "id", record.Id, "error", err)
 		return false
 	}

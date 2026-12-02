@@ -250,26 +250,78 @@ func headSeq(app core.App, accountID string) (int64, error) {
 // The bytes go to a file before the row is written; see blobfiles.go for the
 // order and why it is that one.
 func putBlob(app core.App, accountID, name, payload string) error {
-	if !validBlobName(name) {
-		return ErrBadBlobName
+	return putBlobs(app, accountID, []blobUpload{{name, payload}})
+}
+
+// One picture of a batch.
+type blobUpload struct {
+	Name    string `json:"name"`
+	Payload string `json:"payload"`
+}
+
+// maxBlobBatch is how many pictures one request may carry. Their payloads
+// together may not pass maxBlobBytes either, so a batch is never more in
+// memory than the largest single picture already was.
+const maxBlobBatch = 100
+
+// putBlobs stores many blobs: their files first, all synced, and then their
+// rows in one transaction. Card 1223.
+//
+// All or nothing as far as the rows go, as appendBatch is: a batch refused or
+// failed commits no row, so no row names a file that is not on the disk, and
+// the device sends the batch again. Files written before the failure are left
+// for the sweep, as a refused single upload leaves its own.
+//
+// Each blob is otherwise treated as putBlob always treated one: a name
+// already stored is taken as stored and costs no room, and the quota is
+// charged for the rest together, so a batch cannot slip past a ceiling that
+// each of its pictures alone would have hit.
+func putBlobs(app core.App, accountID string, blobs []blobUpload) error {
+	if len(blobs) > maxBlobBatch {
+		return ErrBatchTooLarge
 	}
-	if len(payload) > maxBlobBytes {
-		return fmt.Errorf("blob of %d bytes is over the limit", len(payload))
+	total := 0
+	for _, blob := range blobs {
+		if !validBlobName(blob.Name) {
+			return ErrBadBlobName
+		}
+		if len(blob.Payload) > maxBlobBytes {
+			return fmt.Errorf("blob of %d bytes is over the limit", len(blob.Payload))
+		}
+		total += len(blob.Payload)
+	}
+	if total > maxBlobBytes {
+		return ErrBatchTooLarge
 	}
 
-	// Asked once before the file is written as well as again inside the
+	// Asked once before the files are written as well as again inside the
 	// transaction: a device sending its library again would otherwise rewrite
-	// every picture the server already holds, only to be told it had one.
-	if exists, err := blobRowExists(app, accountID, name); err == nil && exists {
+	// every picture the server already holds, only to be told it had one. A
+	// name twice in one batch is one picture.
+	fresh := make([]blobUpload, 0, len(blobs))
+	seen := make(map[string]bool, len(blobs))
+	size := 0
+	for _, blob := range blobs {
+		if seen[blob.Name] {
+			continue
+		}
+		seen[blob.Name] = true
+		if exists, err := blobRowExists(app, accountID, blob.Name); err == nil && exists {
+			continue
+		}
+		fresh = append(fresh, blob)
+		size += len(blob.Payload)
+	}
+	if len(fresh) == 0 {
 		return nil
 	}
 	// And the ceiling, so that an upload refused for room is refused before
-	// its file is written. Only a first look: the check in the transaction
+	// its files are written. Only a first look: the check in the transaction
 	// below is the one that decides.
-	if err := checkQuota(app, accountID, len(payload)); err != nil {
+	if err := checkQuota(app, accountID, size); err != nil {
 		return err
 	}
-	if err := writeBlobFile(app, accountID, name, []byte(payload)); err != nil {
+	if err := writeBlobFiles(app, accountID, fresh); err != nil {
 		return err
 	}
 	afterBlobFile()
@@ -278,34 +330,45 @@ func putBlob(app core.App, accountID, name, payload string) error {
 	// cannot each be told there is room the others are about to take. Card
 	// 1031.
 	err := app.RunInTransaction(func(tx core.App) error {
-		existing, _ := tx.FindFirstRecordByFilter(
-			collBlobs,
-			"account = {:account} && name = {:name}",
-			dbx.Params{"account": accountID, "name": name},
-		)
-		if existing != nil {
+		insert := make([]blobUpload, 0, len(fresh))
+		size := 0
+		for _, blob := range fresh {
+			existing, _ := tx.FindFirstRecordByFilter(
+				collBlobs,
+				"account = {:account} && name = {:name}",
+				dbx.Params{"account": accountID, "name": blob.Name},
+			)
+			if existing != nil {
+				continue
+			}
+			insert = append(insert, blob)
+			size += len(blob.Payload)
+		}
+		if len(insert) == 0 {
 			return nil
 		}
 
 		// A wipe of this account may have begun, or even finished, while the
-		// file was being written. Begun, it is still running; finished, it
-		// took the file with it. Either way a row inserted now would name a
+		// files were being written. Begun, it is still running; finished, it
+		// took the files with it. Either way a row inserted now would name a
 		// file that is gone, so the upload is refused and the device sends it
 		// again. Checked in the transaction, which holds the only writer: a
-		// wipe that starts after this point deletes the row this inserts, and
+		// wipe that starts after this point deletes the rows this inserts, and
 		// its files only after that.
 		if wipeRunning(accountID) {
 			return ErrWipeRunning
 		}
-		if _, err := os.Stat(blobPath(app, accountID, name)); err != nil {
-			return ErrWipeRunning
+		for _, blob := range insert {
+			if _, err := os.Stat(blobPath(app, accountID, blob.Name)); err != nil {
+				return ErrWipeRunning
+			}
 		}
 
 		// After the dedup check: re-uploading what is already stored adds no
 		// bytes, so a full account must still be allowed to do it. Refusing
 		// there would break recovery-blob refresh for the account least able
 		// to spare the room.
-		if err := checkQuota(tx, accountID, len(payload)); err != nil {
+		if err := checkQuota(tx, accountID, size); err != nil {
 			return err
 		}
 
@@ -313,19 +376,23 @@ func putBlob(app core.App, accountID, name, payload string) error {
 		if err != nil {
 			return err
 		}
-
-		record := core.NewRecord(collection)
-		record.Set("account", accountID)
-		record.Set("name", name)
-		record.Set("size", len(payload))
-		return tx.Save(record)
+		for _, blob := range insert {
+			record := core.NewRecord(collection)
+			record.Set("account", accountID)
+			record.Set("name", blob.Name)
+			record.Set("size", len(blob.Payload))
+			if err := tx.Save(record); err != nil {
+				return err
+			}
+		}
+		return nil
 	})
-	// A refused upload leaves its file for the sweep rather than removing it
-	// here. Another upload of the same name may be waiting behind this one
-	// for the writer, about to insert a row that names this very file, and
-	// removing it would leave that row with nothing behind it. Its bytes are
-	// not ours either (each upload seals with a fresh nonce), but either copy
-	// opens to the same picture, so whichever is on disk will do.
+	// A refused upload leaves its files for the sweep rather than removing
+	// them here. Another upload of the same name may be waiting behind this
+	// one for the writer, about to insert a row that names this very file,
+	// and removing it would leave that row with nothing behind it. Its bytes
+	// are not ours either (each upload seals with a fresh nonce), but either
+	// copy opens to the same picture, so whichever is on disk will do.
 	return err
 }
 
