@@ -3,7 +3,7 @@
 The version a release is tagged with is the one in `version.go`, and the
 release workflow refuses to publish without a section here that names it.
 
-## Unreleased
+## 4.1.0
 
 - The container image builds again. Its web stage installs Flutter 3.47.0, the version CI uses, from the official archive (checked against its SHA-256), in place of an image published only up to 3.44.0, whose Dart was too old for the console since 3.4.0; and it copies the tray icon the console bundles as an asset, without which the page has not built since 3.5.0.
 - The web page's title is no longer cut to *SummaR…* on a phone or a browser window narrower than about 660 pixels: it breaks between words, and on a narrow page *Log out* goes under it. The login screen draws the same header as the page, with the version and the tagline, and the browser tab is named *SummaReader Sync Server* and the version.
