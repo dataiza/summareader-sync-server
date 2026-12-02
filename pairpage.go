@@ -238,8 +238,9 @@ func handleOperatorWipe(e *core.RequestEvent) error {
 }
 
 // runOperatorWipe empties each account in ids, then calls remove for what the
-// per-account wipe keeps, then compact. done is what the log says at the end.
-func runOperatorWipe(app core.App, ids []string, remove func(core.App) error, compact func(core.App), done string) {
+// per-account wipe keeps, then compact. done is what the log says at the end,
+// and the progress as it ended is returned for a caller that waited.
+func runOperatorWipe(app core.App, ids []string, remove func(core.App) error, compact func(core.App), done string) wipeProgress {
 	tally := func(entries, blobs int) {
 		operatorWipeMu.Lock()
 		operatorWipe.EntriesRemoved += entries
@@ -277,10 +278,11 @@ func runOperatorWipe(app core.App, ids []string, remove func(core.App) error, co
 	if failed != nil {
 		// The database's own words go to the log, not to the page.
 		operatorWipe.Error = "could not delete everything"
-		return
+		return operatorWipe
 	}
 	app.Logger().Warn(done,
 		"entries", operatorWipe.EntriesRemoved, "blobs", operatorWipe.BlobsRemoved)
+	return operatorWipe
 }
 
 // A library's short ID: the first eight characters of its id, as the screens
@@ -330,38 +332,101 @@ func handleOperatorDeleteLibrary(e *core.RequestEvent) error {
 		return e.JSON(http.StatusBadRequest, map[string]string{"error": "not confirmed"})
 	}
 
+	progress, status, refusal := beginLibraryDeletion(e.App, id)
+	if status != 0 {
+		return e.JSON(status, refusal)
+	}
+	go deleteOneLibrary(e.App, id, "library deleted from the server page")
+	return e.JSON(http.StatusAccepted, progress)
+}
+
+// beginLibraryDeletion holds one library for its deletion and puts it on the
+// operator's progress, or says what to answer instead: 409 while any deletion
+// or wipe of it, or the whole-server wipe, runs. Card 1209 shares it between
+// the operator's route and the device's own.
+func beginLibraryDeletion(app core.App, id string) (wipeProgress, int, any) {
 	// Held from the check to the start, as the whole-server wipe holds it.
 	operatorWipeMu.Lock()
 	defer operatorWipeMu.Unlock()
 	if operatorWipe.Running {
-		return e.JSON(http.StatusConflict, operatorWipe)
+		return wipeProgress{}, http.StatusConflict, operatorWipe
 	}
-	entries, err := e.App.CountRecords(collEntries, dbx.HashExp{"account": id})
+	unavailable := map[string]string{"error": "unavailable"}
+	entries, err := app.CountRecords(collEntries, dbx.HashExp{"account": id})
 	if err != nil {
-		return e.JSON(http.StatusInternalServerError, map[string]string{"error": "unavailable"})
+		return wipeProgress{}, http.StatusInternalServerError, unavailable
 	}
-	blobs, err := e.App.CountRecords(collBlobs, dbx.HashExp{"account": id})
+	blobs, err := app.CountRecords(collBlobs, dbx.HashExp{"account": id})
 	if err != nil {
-		return e.JSON(http.StatusInternalServerError, map[string]string{"error": "unavailable"})
+		return wipeProgress{}, http.StatusInternalServerError, unavailable
 	}
 	// Uploads to this library wait from here, as they do for a device's wipe.
 	if !beginWipe(id) {
-		return e.JSON(http.StatusConflict, map[string]string{"error": "a deletion is already running"})
+		return wipeProgress{}, http.StatusConflict, map[string]string{"error": "a deletion is already running"}
 	}
-	progress := wipeProgress{
+	operatorWipe = wipeProgress{
 		Running:      true,
 		Library:      id,
 		EntriesTotal: int(entries),
 		BlobsTotal:   int(blobs),
 	}
-	operatorWipe = progress
+	return operatorWipe, 0, nil
+}
+
+// deleteOneLibrary deletes a library held by beginLibraryDeletion and says
+// how it ended. done is what the log says when it succeeds.
+func deleteOneLibrary(app core.App, id, done string) wipeProgress {
 	remove := func(app core.App) error { return removeAccount(app, id) }
 	// Compacted only when most of the file is free, as after a move: the
 	// other libraries are live, and a full rewrite would hold every upload
 	// behind its lock, with no check that the volume has room for it.
 	compact := func(app core.App) { compactIfMostlyFree(app) }
-	go runOperatorWipe(e.App, []string{id}, remove, compact, "library deleted from the server page")
-	return e.JSON(http.StatusAccepted, progress)
+	return runOperatorWipe(app, []string{id}, remove, compact, done)
+}
+
+// handleDeleteLibrary lets a device delete its own library from the server,
+// as the operator can from the library's view: the same deletion, the same
+// confirmation by short ID, and the same refusal while another runs. Card
+// 1209.
+//
+// The caller's own library, always: there is no id in the path, so a token
+// can delete the library it syncs and nothing else. Over TLS only, as the
+// operator's routes, since it is no less final than theirs.
+//
+// It answers when the deletion is done rather than in the background, because
+// a device has nothing to poll afterwards: its token goes with the account.
+// Nothing after the authentication above depends on it.
+func handleDeleteLibrary(e *core.RequestEvent) error {
+	noStore(e)
+	if plainHTTP(e) {
+		return e.NotFoundError("", nil)
+	}
+	accountID, _, err := authenticate(e)
+	if err != nil {
+		return authFailed(e, err)
+	}
+	var body operatorWipeRequest
+	_ = e.BindBody(&body)
+	if typedShortID(body.Confirm) != strings.ToLower(shortIDOf(accountID)) {
+		return e.JSON(http.StatusBadRequest, map[string]string{"error": "not confirmed"})
+	}
+	_, status, refusal := beginLibraryDeletion(e.App, accountID)
+	if status == http.StatusConflict {
+		// The operator's own refusal carries their progress, which is none
+		// of a device's business.
+		return e.JSON(status, map[string]string{"error": "a deletion is already running"})
+	}
+	if status != 0 {
+		return e.JSON(status, refusal)
+	}
+	end := deleteOneLibrary(e.App, accountID, "library deleted by one of its own devices")
+	if end.Error != "" {
+		return e.JSON(http.StatusInternalServerError, map[string]string{"error": end.Error})
+	}
+	return e.JSON(http.StatusOK, map[string]int{
+		"entries": end.EntriesRemoved,
+		"blobs":   end.BlobsRemoved,
+	})
 }
 
 // removeAccount deletes what wipeAccount keeps of one account: its devices,

@@ -229,6 +229,10 @@ void main() {
       LanAddr('10.30.0.100', 'enp5s0f0'),
       LanAddr('192.168.1.24', 'wlan0'),
       LanAddr('172.20.0.2', 'veth7f21a3c'),
+      LanAddr('10.96.0.1', 'k8s-mgmt'),
+      LanAddr('10.42.0.1', 'cni0'),
+      LanAddr('10.244.0.0', 'flannel.1'),
+      LanAddr('192.168.5.1', 'cali4f2a9e1b'),
     ]);
 
     expect(ordered.map((a) => a.iface), [
@@ -239,6 +243,10 @@ void main() {
       'docker0',
       'virbr0',
       'veth7f21a3c',
+      'k8s-mgmt',
+      'cni0',
+      'flannel.1',
+      'cali4f2a9e1b',
     ]);
 
     // The address is what goes in the code; the interface is only how the
@@ -779,6 +787,7 @@ void main() {
       WidgetTester tester,
       String addr, {
       String? certificate = fingerprint,
+      List<LanAddr> lan = const [],
     }) async {
       final copied = <String>[];
       tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
@@ -808,6 +817,7 @@ void main() {
                 code: 'ABCDEFGH',
                 expires: expires,
                 addr: addr,
+                lan: lan,
                 fingerprint: certificate,
               ),
               child: const Text('open'),
@@ -865,6 +875,53 @@ void main() {
 
       expect(find.text('Copy code'), findsNothing);
       expect(find.text('ABCD-EFGH'), findsOneWidget);
+    });
+
+    // Card 1205: a desktop with Docker and Kubernetes on it had nineteen
+    // addresses to choose from. The first is offered alone, chosen, and the
+    // rest wait behind a button.
+    testWidgets('offers one address and keeps the others behind a button', (
+      tester,
+    ) async {
+      const lan = [
+        LanAddr('192.168.1.24', 'wlan0'),
+        LanAddr('172.17.0.1', 'docker0'),
+        LanAddr('10.42.0.1', 'cni0'),
+      ];
+      await open(tester, '0.0.0.0:8099', lan: lan);
+
+      Finder chip(LanAddr a) => find.text(a.toString());
+      expect(chip(lan[0]), findsOneWidget);
+      expect(chip(lan[1]), findsNothing);
+      expect(chip(lan[2]), findsNothing);
+
+      await tester.ensureVisible(find.text('Other addresses'));
+      await tester.tap(find.text('Other addresses'));
+      await tester.pump();
+
+      for (final a in lan) {
+        expect(chip(a), findsOneWidget);
+      }
+      expect(find.text('Other addresses'), findsNothing);
+      expect(
+        tester
+            .widget<Segment>(
+              find.ancestor(of: chip(lan[0]), matching: find.byType(Segment)),
+            )
+            .selected,
+        isTrue,
+      );
+    });
+
+    testWidgets('with one address, offers no button', (tester) async {
+      await open(
+        tester,
+        '0.0.0.0:8099',
+        lan: const [LanAddr('192.168.1.24', 'wlan0')],
+      );
+
+      expect(find.text('Other addresses'), findsNothing);
+      expect(find.text('Which address the code names:'), findsNothing);
     });
   });
 

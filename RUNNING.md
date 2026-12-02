@@ -429,6 +429,19 @@ while one library is deleted, only that library's uploads, new devices and
 renames are, and the others carry on; afterwards a device's
 token is refused too. If the server stops halfway, the libraries are left partly emptied: delete again to finish it.
 
+**A device can delete its own library** the same way, on its own token
+(`DELETE /library` with `{"confirm":"abcd·efgh"}`, its library's short ID,
+over TLS only; plain HTTP answers 404). There is no id in the path, so a
+device can delete the library it syncs and no other. The deletion is the one
+above, but it answers when done rather than in the background, since the
+device has no progress to poll afterwards: `200` with `{"entries": N,
+"blobs": N}`, what went. A short ID that is not the library's answers `400`
+with `{"error":"not confirmed"}`, and while any deletion or wipe of the
+library, or *Delete synced data*, runs it answers `409` with `{"error":"a
+deletion is already running"}`. The server log says *library deleted by one of
+its own devices*. Afterwards every token of that library is refused with 401,
+as after the operator's deletion.
+
 The page is off while `--insecure-http` is on. It answers only over TLS, so the
 token is never typed into a page that might have arrived in the clear, and
 under `--insecure-http` the server cannot tell the two apart. With no token, or

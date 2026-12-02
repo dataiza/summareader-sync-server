@@ -75,6 +75,7 @@ GET  /devices    list them — never with their tokens
 POST /revoke     stop one syncing
 POST /rename     the caller says what it is called
 POST /library    the caller says what its library is called; empty clears it
+DELETE /library  the caller deletes its own library, {confirm: its short ID}; TLS only
 ```
 
 ## The operator's own routes

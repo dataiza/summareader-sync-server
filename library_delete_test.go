@@ -286,3 +286,109 @@ func TestDeletingOneLibraryCompactsOnlyWhenMostlyFree(t *testing.T) {
 		t.Fatal("the file was rewritten although most of it is still in use")
 	}
 }
+
+// deleteOwnLibrary is a device asking for its own library's deletion, over
+// TLS unless told otherwise.
+func deleteOwnLibrary(mux http.Handler, token, confirm string, overTLS bool) *httptest.ResponseRecorder {
+	request := httptest.NewRequest(http.MethodDelete, "/library",
+		strings.NewReader(`{"confirm":"`+confirm+`"}`))
+	request.RemoteAddr = fromLAN
+	request.Header.Set("Authorization", "Bearer "+token)
+	request.Header.Set("Content-Type", "application/json")
+	if overTLS {
+		request.TLS = &tls.ConnectionState{}
+	}
+	recorder := httptest.NewRecorder()
+	mux.ServeHTTP(recorder, request)
+	return recorder
+}
+
+// Card 1209: a device deletes its own library as the operator would, and is
+// told what went once it has gone; the other library is untouched, and every
+// token of the deleted one is refused afterwards.
+func TestADeviceDeletesItsOwnLibrary(t *testing.T) {
+	app := emptyTestApp(t)
+	gone := fullLibrary(t, app, "Work")
+	kept := fullLibrary(t, app, "Home")
+	laptop, err := enrollDevice(app, gone.AccountID, "Work tablet", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	mux := builtinsMux(t, app)
+
+	res := deleteOwnLibrary(mux, gone.Token, shortIDOf(gone.AccountID), true)
+	if res.Code != http.StatusOK {
+		t.Fatalf("delete answered %d: %s", res.Code, res.Body.String())
+	}
+	if got := strings.TrimSpace(res.Body.String()); got != `{"blobs":2,"entries":5}` {
+		t.Fatalf("delete said %s", got)
+	}
+	for _, coll := range []string{collAccounts, collDevices, collEvents, collEntries, collBlobs} {
+		if n := rowsOf(t, app, coll, gone.AccountID); n != 0 {
+			t.Fatalf("%s still holds %d rows of the deleted library", coll, n)
+		}
+	}
+	if blobAccountDirExists(app, gone.AccountID) {
+		t.Fatal("the deleted library's picture files remain")
+	}
+	want := map[string]int64{collAccounts: 1, collDevices: 2, collEvents: 1, collEntries: 5, collBlobs: 2}
+	for coll, n := range want {
+		if got := rowsOf(t, app, coll, kept.AccountID); got < n {
+			t.Fatalf("%s holds %d rows of the other library, want %d", coll, got, n)
+		}
+	}
+	for _, token := range []string{gone.Token, laptop.Token} {
+		if res := askAs(mux, token, http.MethodGet, "/devices", ""); res.Code != http.StatusUnauthorized {
+			t.Fatalf("a deleted library's token answered %d, want 401", res.Code)
+		}
+	}
+	if res := askAs(mux, kept.Token, http.MethodPost, "/append", `{"payload":"x"}`); res.Code != http.StatusOK {
+		t.Fatalf("the other library's device answered %d", res.Code)
+	}
+}
+
+// The short ID must be typed, over TLS, and nothing runs beside another
+// deletion or a wipe of the same library.
+func TestADeviceDeletingItsLibraryIsRefused(t *testing.T) {
+	app := emptyTestApp(t)
+	t.Setenv("SUMMAREADER_OPERATOR_TOKEN", "op")
+	smallBatches(t, 2)
+	mine := fullLibrary(t, app, "Work")
+	other := fullLibrary(t, app, "Home")
+	mux := builtinsMux(t, app)
+
+	if res := deleteOwnLibrary(mux, mine.Token, shortIDOf(other.AccountID), true); res.Code != http.StatusBadRequest ||
+		strings.TrimSpace(res.Body.String()) != `{"error":"not confirmed"}` {
+		t.Fatalf("another library's short ID answered %d: %s", res.Code, res.Body.String())
+	}
+	if res := deleteOwnLibrary(mux, mine.Token, shortIDOf(mine.AccountID), false); res.Code != http.StatusNotFound {
+		t.Fatalf("plain HTTP answered %d", res.Code)
+	}
+	if res := deleteOwnLibrary(mux, "wrong", shortIDOf(mine.AccountID), true); res.Code != http.StatusUnauthorized {
+		t.Fatalf("a wrong token answered %d", res.Code)
+	}
+
+	// The device's own wipe running.
+	beginWipe(mine.AccountID)
+	res := deleteOwnLibrary(mux, mine.Token, shortIDOf(mine.AccountID), true)
+	endWipe(mine.AccountID)
+	if res.Code != http.StatusConflict || strings.TrimSpace(res.Body.String()) != `{"error":"a deletion is already running"}` {
+		t.Fatalf("during its own wipe: %d %s", res.Code, res.Body.String())
+	}
+
+	// The operator deleting another library.
+	paused, release := pauseAfterFirstBatch(t)
+	if res := deleteLibrary(t, mux, other.AccountID, shortIDOf(other.AccountID), true); res.Code != http.StatusAccepted {
+		t.Fatalf("operator delete answered %d", res.Code)
+	}
+	<-paused
+	res = deleteOwnLibrary(mux, mine.Token, shortIDOf(mine.AccountID), true)
+	release()
+	waitForOperatorWipe(t, app)
+	if res.Code != http.StatusConflict || strings.TrimSpace(res.Body.String()) != `{"error":"a deletion is already running"}` {
+		t.Fatalf("during the operator's delete: %d %s", res.Code, res.Body.String())
+	}
+	if rowsOf(t, app, collAccounts, mine.AccountID) != 1 || rowsOf(t, app, collEntries, mine.AccountID) != 5 {
+		t.Fatal("a refused delete deleted")
+	}
+}

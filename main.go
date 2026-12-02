@@ -445,6 +445,8 @@ func registerRoutes(e *core.ServeEvent) error {
 	e.Router.POST("/rename", handleRename)
 	// What the caller's library is called, for the operator's screens.
 	e.Router.POST("/library", handleRenameLibrary)
+	// Deleting it, by one of its own devices. Card 1209.
+	e.Router.DELETE("/library", handleDeleteLibrary)
 
 	// The operator's own routes, on the operator's own credential. Renaming
 	// and revoking exist on /rename and /revoke already, but those answer a
