@@ -168,6 +168,11 @@ void main() {
     expect(find.byType(QrImageView), findsOneWidget);
     await tester.tap(find.text('Copy code'));
     await tester.pump();
+    // The tap says it worked, then the button goes back to what it was.
+    expect(find.text('Copied'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 3));
+    expect(find.text('Copied'), findsNothing);
+    expect(find.text('Copy code'), findsOneWidget);
     expect(
       copied.single,
       invitePayload('https://sync.example', 'ABCDEFGH', fingerprint: 'ab' * 32),
