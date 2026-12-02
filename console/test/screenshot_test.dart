@@ -40,8 +40,8 @@ void main() {
     // picture belongs to the machine that took it, so running it three times
     // would be the same disagreement reported three times.
     //
-    // A small real install: one library, three devices that have been in use
-    // for a while, and the server up — which is the only state in which the
+    // A small real install: two libraries, three devices that have been in
+    // use for a while, and the server up — which is the only state in which the
     // dashboard button is worth showing, since that is when it is live.
     final now = DateTime.now();
     final state = ConsoleState(
@@ -59,21 +59,33 @@ void main() {
       ]),
       atLogin: true,
       compose: true,
+      libraryRows: const [
+        ServerLibrary(
+          id: 'k3h9w2xq7m4pzta',
+          label: 'Home',
+          entries: 1203,
+          bytes: 12 * 1024 * 1024,
+        ),
+        ServerLibrary(id: 'r8vd5nc1yq2bfke', entries: 81, bytes: 1024 * 1024),
+      ],
       paired: [
         PairedDevice(
           id: 'a',
+          account: 'k3h9w2xq7m4pzta',
           label: 'Workshop desktop',
           lastSeen: _minutesAgo(now, 2),
           entries: 912,
         ),
         PairedDevice(
           id: 'b',
+          account: 'k3h9w2xq7m4pzta',
           label: 'Pixel',
           lastSeen: _minutesAgo(now, 180),
           entries: 371,
         ),
         PairedDevice(
           id: 'c',
+          account: 'r8vd5nc1yq2bfke',
           label: 'Old laptop',
           revoked: true,
           lastSeen: _minutesAgo(now, 9 * 24 * 60),
@@ -82,9 +94,9 @@ void main() {
       ],
     );
 
-    // Shorter than it was: the window is Status and Devices now, and the
+    // Shorter than it was: the window is Status and Libraries now, and the
     // settings that made it 1290 tall are behind the menu. The extra height
-    // would be a picture of an empty page below the last device row.
+    // would be a picture of an empty page below the last library row.
     tester.view.physicalSize = const Size(820, 700);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);

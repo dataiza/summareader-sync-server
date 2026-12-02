@@ -449,10 +449,13 @@ func TestNoCodeOrLibraryNameDuringTheOperatorWipe(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// As the wipe holds it: running, and every account held.
 	operatorWipeMu.Lock()
 	operatorWipe.Running = true
 	operatorWipeMu.Unlock()
+	beginWipe(device.AccountID)
 	t.Cleanup(func() {
+		endWipe(device.AccountID)
 		operatorWipeMu.Lock()
 		operatorWipe.Running = false
 		operatorWipeMu.Unlock()

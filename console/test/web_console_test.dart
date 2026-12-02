@@ -8,6 +8,7 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:summareader_sync_console/screens/pairing.dart';
 import 'package:summareader_sync_console/screens/session.dart';
+import 'package:summareader_sync_console/screens/version.dart';
 import 'package:summareader_sync_console/screens/web_console.dart';
 
 final _t = DateTime.fromMillisecondsSinceEpoch(1764500000000);
@@ -17,9 +18,11 @@ Map<String, dynamic> _wipe({
   bool done = false,
   int entries = 0,
   int blobs = 0,
+  String? library,
 }) => {
   'running': running,
   'done': done,
+  'library': ?library,
   'entries_total': 4,
   'entries_removed': entries,
   'blobs_total': 1,
@@ -80,10 +83,12 @@ class _Server {
       return http.Response('{"error":"unauthorized"}', 401);
     }
     final path = request.url.path;
-    if (request.method == 'POST') {
+    if (request.method == 'POST' || request.method == 'DELETE') {
       posts.add((path, jsonDecode(request.body)));
     }
-    if (request.method == 'DELETE') cancelledInvites++;
+    if (request.method == 'DELETE' && path == '/operator/invites') {
+      cancelledInvites++;
+    }
     final (status, body) = switch ((request.method, path)) {
       ('GET', '/operator/pairing') => (
         200,
@@ -109,6 +114,17 @@ class _Server {
       ('DELETE', '/operator/invites') => (200, <String, dynamic>{'ok': true}),
       ('POST', '/operator/remove') => (200, <String, dynamic>{}),
       ('POST', '/operator/wipe') => (202, _wipe(running: true)),
+      ('DELETE', final library)
+          when library.startsWith('/operator/libraries/') =>
+        () {
+          // Gone from the list from here on, as it is when the server ends.
+          final id = library.split('/').last;
+          libraryRows = [
+            for (final row in libraryRows)
+              if (row['id'] != id) row,
+          ];
+          return (202, _wipe(running: true, library: id));
+        }(),
       ('GET', '/operator/wipe') => (
         200,
         wipes.length > 1 ? wipes.removeAt(0) : wipes.single,
@@ -228,7 +244,7 @@ void main() {
     expect(removed, ['u2']);
   });
 
-  testWidgets('the page heads each library with its name (card 1197)', (
+  testWidgets('the page lists each library by its name (card 1201)', (
     tester,
   ) async {
     final server = _Server()
@@ -260,7 +276,24 @@ void main() {
     await _login(tester, 'good');
     // As text: a name is whatever somebody typed.
     expect(find.text('<b>Home</b>'), findsOneWidget);
-    expect(find.text('Library 2'), findsOneWidget);
+    expect(find.text('Unnamed'), findsOneWidget);
+    expect(find.text('Laptop'), findsNothing);
+    await tester.tap(find.text('Unnamed'));
+    await tester.pump();
+    expect(find.text('Laptop'), findsOneWidget);
+  });
+
+  testWidgets('the login screen has the page\'s own header', (tester) async {
+    await _open(tester);
+    expect(find.text('SummaReader Sync Server'), findsOneWidget);
+    expect(find.text(consoleVersion), findsOneWidget);
+    expect(find.textContaining('Your own library'), findsOneWidget);
+    double y(Finder f) => tester.getTopLeft(f).dy;
+    expect(y(find.text(consoleVersion)), lessThan(y(find.byType(TextField))));
+  });
+
+  test('the tab is named with the version', () {
+    expect(pageTitle, 'SummaReader Sync Server $consoleVersion');
   });
 
   testWidgets('the wrong password is refused and forgotten', (tester) async {
@@ -273,7 +306,7 @@ void main() {
   testWidgets('the right one opens the page', (tester) async {
     final h = await _open(tester);
     await _login(tester, 'good');
-    expect(find.text('Devices'), findsOneWidget);
+    expect(find.text('Libraries'), findsOneWidget);
     expect(find.text('Phone'), findsOneWidget);
     expect(find.text('Laptop'), findsOneWidget);
     final kept = Session.decode(h.saves.last)!;
@@ -351,7 +384,7 @@ void main() {
     final h = await _open(tester);
     await _login(tester, 'good');
     h.clock = _t.add(const Duration(minutes: 1));
-    await tester.tap(find.text('Devices'));
+    await tester.tap(find.text('Libraries'));
     expect(Session.decode(h.saves.last)!.last, h.clock);
   });
 
@@ -435,7 +468,7 @@ void main() {
       );
     final h = await _open(tester, server: server);
     await _login(tester, 'good');
-    await tester.tap(find.text('Add this server to a device'));
+    await tester.tap(find.text('Connect a library'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
     expect(server.posts.single.$1, '/operator/invites');
@@ -460,7 +493,7 @@ void main() {
     await _open(tester, server: server);
     await _login(tester, 'good');
     server.password = 'changed';
-    await tester.tap(find.text('Add this server to a device'));
+    await tester.tap(find.text('Connect a library'));
     await tester.pump();
     await tester.pump();
     expect(find.text('Continue'), findsOneWidget);
@@ -474,7 +507,7 @@ void main() {
       ..pairAnswer = (500, {'error': 'could not make a code'});
     await _open(tester, server: server);
     await _login(tester, 'good');
-    await tester.tap(find.text('Add this server to a device'));
+    await tester.tap(find.text('Connect a library'));
     await tester.pump();
     await tester.pump();
     expect(find.text('could not make a code'), findsOneWidget);
@@ -537,7 +570,7 @@ void main() {
     }
 
     await answer('nope');
-    expect(find.textContaining('the word was not'), findsOneWidget);
+    expect(find.textContaining('Not deleted'), findsOneWidget);
     expect(server.posts.where((p) => p.$1 == '/operator/wipe'), isEmpty);
 
     await answer('delete');
@@ -560,5 +593,96 @@ void main() {
     await _login(tester, 'good');
     await tester.pump();
     expect(find.byType(LinearProgressIndicator), findsOneWidget);
+  });
+
+  group('deleting one library (card 1203)', () {
+    _Server withTwo() => _Server()
+      ..devices = [
+        {
+          'id': 'd1',
+          'account': 'w0rk1234abcdefg',
+          'label': 'Phone',
+          'last_seen': '2026-11-30T09:00:00Z',
+        },
+      ]
+      ..libraryRows = [
+        {'id': 'w0rk1234abcdefg', 'label': 'Work', 'devices': 1},
+        {'id': 'h0me5678abcdefg', 'label': 'Home'},
+      ];
+
+    Future<void> answer(WidgetTester tester, String typed) async {
+      await tester.tap(find.text('Delete this library from the server…'));
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.enterText(
+        find.descendant(
+          of: find.byType(Dialog),
+          matching: find.byType(TextField),
+        ),
+        typed,
+      );
+      await tester.tap(find.text('Delete'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+    }
+
+    testWidgets('it wants the library\'s short ID, then follows', (
+      tester,
+    ) async {
+      // One look each for the two sections on entry, then the deletion.
+      final server = withTwo()
+        ..wipes = [
+          _wipe(),
+          _wipe(),
+          _wipe(running: true, entries: 2, library: 'w0rk1234abcdefg'),
+          _wipe(done: true, entries: 4, blobs: 1, library: 'w0rk1234abcdefg'),
+        ];
+      await _open(tester, server: server);
+      await _login(tester, 'good');
+      await tester.tap(find.text('Work'));
+      await tester.pump();
+      expect(find.text('Delete this library from the server…'), findsOneWidget);
+
+      // Not delete, and not another library's ID.
+      for (final wrong in ['delete', 'h0me·5678']) {
+        await answer(tester, wrong);
+        expect(find.textContaining('Not deleted'), findsOneWidget);
+      }
+      expect(
+        server.posts.where((p) => p.$1.startsWith('/operator/libraries/')),
+        isEmpty,
+      );
+
+      await answer(tester, 'w0rk·1234');
+      expect(server.posts.last.$1, '/operator/libraries/w0rk1234abcdefg');
+      expect(server.posts.last.$2, {'confirm': 'w0rk·1234'});
+      expect(
+        find.text('Deleted 2 of 4 entries, 0 of 1 picture.'),
+        findsOneWidget,
+      );
+      expect(find.byType(LinearProgressIndicator), findsOneWidget);
+
+      // The view closes with the library; the list says what went.
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.pump();
+      await tester.pump();
+      expect(find.text('Libraries'), findsOneWidget);
+      expect(find.text('Deleted Work (4 entries).'), findsOneWidget);
+      expect(find.text('Home'), findsOneWidget);
+    });
+
+    testWidgets('the whole-server section does not follow a library\'s', (
+      tester,
+    ) async {
+      final server = withTwo()
+        ..wipes = [_wipe(running: true, library: 'w0rk1234abcdefg')];
+      await _open(tester, server: server);
+      await _login(tester, 'good');
+      await tester.pump();
+      expect(find.byType(LinearProgressIndicator), findsNothing);
+      await tester.tap(find.text('Work'));
+      await tester.pump();
+      await tester.pump();
+      expect(find.byType(LinearProgressIndicator), findsOneWidget);
+    });
   });
 }

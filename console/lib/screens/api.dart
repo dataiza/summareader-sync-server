@@ -185,7 +185,7 @@ class ServerApi {
   Future<String?> remove(String device) =>
       _operate('/operator/remove', {'device': device});
 
-  /// A one-time server code for *Add this server to a device*: `code`,
+  /// A one-time server code for *Connect a library*: `code`,
   /// `expires_at`, and the server's own `payload` for it. Card 1199.
   Future<(int, Map<String, dynamic>?)> invite() =>
       send('POST', '/operator/invites');

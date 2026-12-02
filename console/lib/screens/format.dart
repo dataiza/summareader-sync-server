@@ -40,3 +40,9 @@ String displayFingerprint(String fingerprint) {
     for (var i = 0; i + 1 < upper.length; i += 2) upper.substring(i, i + 2),
   ].join(':');
 }
+
+/// A library's short ID: the first eight characters of the server's id for
+/// it, in two fours. Unique on one server, and what the app shows for the
+/// same library, so the two can be matched by eye. Card 1201.
+String shortId(String id) =>
+    id.length < 8 ? id : '${id.substring(0, 4)}·${id.substring(4, 8)}';

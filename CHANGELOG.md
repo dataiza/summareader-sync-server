@@ -3,6 +3,16 @@
 The version a release is tagged with is the one in `version.go`, and the
 release workflow refuses to publish without a section here that names it.
 
+## Unreleased
+
+- The container image builds again. Its web stage installs Flutter 3.47.0, the version CI uses, from the official archive (checked against its SHA-256), in place of an image published only up to 3.44.0, whose Dart was too old for the console since 3.4.0; and it copies the tray icon the console bundles as an asset, without which the page has not built since 3.5.0.
+- The web page's title is no longer cut to *SummaR…* on a phone or a browser window narrower than about 660 pixels: it breaks between words, and on a narrow page *Log out* goes under it. The login screen draws the same header as the page, with the version and the tagline, and the browser tab is named *SummaReader Sync Server* and the version.
+- A library's view in the window and on the web page has *Delete this library from the server*: after you type the library's short ID it deletes that library alone, with its entries, pictures, paired devices, events and recovery code, and compacts the database when more than half of it is then free; the other libraries stay, and keep syncing, enrolling and joining while it runs. Its devices keep their own copies and are refused afterwards (401), so the app shows them as unpaired. The route is `DELETE /operator/libraries/{id}` with `{"confirm": "<short ID>"}`, on the operator token and over TLS only. It shares `GET /operator/wipe` with *Delete synced data*, which names the library while one is being deleted, and only one deletion of either kind runs at a time; that library's uploads, new devices and renames wait (503) meanwhile. When it ends the library list says *Deleted <name> (N entries).*
+- *Delete synced data* no longer says the first device reconnects with only the address: since 4.0.0 it needs a server code.
+- The window and the web page list every library on the server, also when there is only one: its name (*Unnamed* until the app sends one), its short ID (the first eight characters of its id, as `abcd·efgh`, the same the app shows) and its devices, entries and size. Pressing a library opens its own view with its devices and its unused codes, and *Back* returns to the list. The page-wide device list is gone; *Cancel unused codes* stays under the list.
+- *Add this server to a device* is now *Connect a library*, with a line under it saying what the code does: a device spends it to bring one of its libraries to the server.
+- `GET /devices` carries `account_id`, the library the calling device syncs, so the app can show the library's short ID for a library that started syncing before `POST /accounts` said so.
+
 ## 4.0.0
 
 **Breaking: a library is made from a one-time code.** A server of this version refuses an app that claims it with the address alone; SummaReader 0.158.0 or later spends the code from *Add this server to a device*. Devices already paired keep syncing with their tokens.

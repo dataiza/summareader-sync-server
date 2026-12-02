@@ -375,7 +375,7 @@ class SyncServer {
       ? null
       : await _asking(tokens.metrics, (api) => api.text('/metrics'), null);
 
-  /// A one-time server code for *Add this server to a device*, as the web
+  /// A one-time server code for *Connect a library*, as the web
   /// page asks for one. Card 1199.
   Future<(int, Map<String, dynamic>?)> invite() =>
       _asking(tokens.operator, (api) => api.invite(), (0, null));

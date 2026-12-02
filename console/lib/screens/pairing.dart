@@ -25,5 +25,12 @@ String invitePayload(String serverUrl, String code, {String? fingerprint}) =>
 String groupedInvite(String code) =>
     code.length == 8 ? '${code.substring(0, 4)}-${code.substring(4)}' : code;
 
-/// The one pairing button, on both screens, whatever the server holds.
-const addButtonText = 'Add this server to a device';
+/// The one pairing button, on both screens, whatever the server holds. A
+/// server code always makes a new library, so the button names that rather
+/// than the device. Card 1201.
+const addButtonText = 'Connect a library';
+
+/// The line under it.
+const addButtonHint =
+    'Shows a code a device spends to bring one of its libraries to this '
+    'server.';

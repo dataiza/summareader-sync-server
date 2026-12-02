@@ -457,6 +457,8 @@ func registerRoutes(e *core.ServeEvent) error {
 	e.Router.POST("/operator/remove", handleOperatorRemove)
 	e.Router.POST("/operator/wipe", handleOperatorWipe)
 	e.Router.GET("/operator/wipe", handleOperatorWipeProgress)
+	// One library, with its devices; the other libraries stay. Card 1203.
+	e.Router.DELETE("/operator/libraries/{id}", handleOperatorDeleteLibrary)
 
 	// The web page, where there is no console; see webpage.go. Its files:
 	// no auth of their own, off when no operator token is set. "{$}" makes
@@ -1128,12 +1130,15 @@ type enrollRequest struct {
 }
 
 func handleEnroll(e *core.RequestEvent) error {
-	if operatorWipeNow().Running {
-		return wipeInProgress(e)
-	}
 	accountID, callerID, err := authenticate(e)
 	if err != nil {
 		return authFailed(e, err)
+	}
+	// Only the library being emptied waits; a whole-server wipe holds every
+	// one. A device enrolled into a library deleted meanwhile would be gone
+	// with it anyway.
+	if wipeRunning(accountID) {
+		return wipeInProgress(e)
 	}
 	// Per account, so a stolen token cannot mint siblings faster than the
 	// owner's devices hear about them. Card 715.
@@ -1189,7 +1194,9 @@ type createAccountRequest struct {
 // the app sends one, so the operator can tell the libraries apart; what the
 // library holds stays encrypted, and the name is never logged.
 func handleCreateAccount(e *core.RequestEvent) error {
-	if operatorWipeNow().Running {
+	// A new library waits for a whole-server wipe, which would otherwise
+	// leave it behind half made; deleting one library is no reason to.
+	if progress := operatorWipeNow(); progress.Running && progress.Library == "" {
 		return wipeInProgress(e)
 	}
 	var body createAccountRequest
@@ -1200,6 +1207,10 @@ func handleCreateAccount(e *core.RequestEvent) error {
 	account, _, err := authenticate(e)
 	if err != nil {
 		return authFailed(e, err)
+	}
+	// A token of the library being deleted is about to be refused for good.
+	if wipeRunning(account) {
+		return wipeInProgress(e)
 	}
 	if !enrolLimit.allow(account) {
 		return e.JSON(http.StatusTooManyRequests, rateLimitError)
@@ -1311,9 +1322,6 @@ type joinRequest struct {
 }
 
 func handleJoin(e *core.RequestEvent) error {
-	if operatorWipeNow().Running {
-		return wipeInProgress(e)
-	}
 	var body joinRequest
 	_ = e.BindBody(&body)
 	if body.Label == "" {
@@ -1331,6 +1339,10 @@ func handleJoin(e *core.RequestEvent) error {
 		// Only ever after the code was proved, so saying so tells a guesser
 		// nothing.
 		return e.JSON(http.StatusTooManyRequests, rateLimitError)
+	}
+	if errors.Is(err, ErrWipeRunning) {
+		// Likewise only after the code was proved.
+		return wipeInProgress(e)
 	}
 	if err != nil {
 		// The same wording a bad token gets, and no touchDevice: a refused
@@ -1449,9 +1461,13 @@ func handleListDevices(e *core.RequestEvent) error {
 	// Which of them is asking. The caller cannot work this out from its own
 	// token — it never learns the id that token belongs to — and a list where
 	// "this device" is a guess is a list somebody revokes themselves from.
+	// And which library it is on, which the app shows as the library's short
+	// ID so a person can match it to the server's own pages (card 1202): a
+	// library that synced before /accounts said so learns it here.
 	return e.JSON(http.StatusOK, map[string]any{
-		"devices": devices,
-		"self":    callerID,
+		"devices":    devices,
+		"self":       callerID,
+		"account_id": accountID,
 	})
 }
 
@@ -1522,12 +1538,12 @@ func trimLabel(raw string) (string, bool) {
 // token renames the library it syncs and nothing else. An empty name clears
 // it, and the screens fall back to numbering it.
 func handleRenameLibrary(e *core.RequestEvent) error {
-	if operatorWipeNow().Running {
-		return wipeInProgress(e)
-	}
 	accountID, _, err := authenticate(e)
 	if err != nil {
 		return authFailed(e, err)
+	}
+	if wipeRunning(accountID) {
+		return wipeInProgress(e)
 	}
 	var body renameRequest
 	_ = e.BindBody(&body)

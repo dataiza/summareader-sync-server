@@ -16,10 +16,29 @@ import 'pairing_dialogs.dart';
 /// connected again. The server deletes in the background and answers how
 /// far it has got, so the bar is the server's own count, and a reload halfway
 /// through — or another tab — finds the same deletion and follows it.
+///
+/// Given a [library], it deletes that library alone, with its devices, and
+/// asks for its short ID rather than the word, so the wrong library cannot be
+/// deleted by habit (`DELETE /operator/libraries/{id}`). Both kinds share the
+/// server's one progress, which names the library; each section follows only
+/// its own. Card 1203.
 class WipeSection extends StatefulWidget {
-  const WipeSection({super.key, required this.api, required this.done});
+  const WipeSection({
+    super.key,
+    required this.api,
+    required this.done,
+    this.library,
+    this.onDeleted,
+  });
+
+  /// Told what went when a library's deletion ends well, so the list it
+  /// returns to can say so.
+  final ValueChanged<String>? onDeleted;
 
   final ServerApi api;
+
+  /// The library to delete, or null for the whole server.
+  final ServerLibrary? library;
 
   /// Called when a deletion has finished, so the page reads its counts again.
   final Future<void> Function() done;
@@ -53,10 +72,22 @@ class _WipeSectionState extends State<WipeSection> {
     super.dispose();
   }
 
+  /// What must be typed to confirm.
+  String get _word => switch (widget.library) {
+    final library? => shortId(library.id),
+    null => 'delete',
+  };
+
+  /// Whether a progress answer is this section's deletion rather than the
+  /// other kind.
+  bool _mine(Map<String, dynamic>? p) => p?['library'] == widget.library?.id;
+
   /// A deletion started before a reload, or from another tab.
   Future<void> _resume() async {
     final (status, p) = await widget.api.send('GET', '/operator/wipe');
-    if (mounted && status == 200 && p?['running'] == true) _follow();
+    if (mounted && status == 200 && p?['running'] == true && _mine(p)) {
+      _follow();
+    }
   }
 
   void _follow() {
@@ -104,6 +135,11 @@ class _WipeSectionState extends State<WipeSection> {
           : 'Deleted ${plural(entries, 'entry')} and '
                 '${plural(blobs, 'picture')}.',
     );
+    if (widget.library case final library?
+        when p['done'] == true && !(error is String && error.isNotEmpty)) {
+      final name = library.label.isEmpty ? shortId(library.id) : library.label;
+      widget.onDeleted?.call('Deleted $name (${plural(entries, 'entry')}).');
+    }
     unawaited(widget.done());
   }
 
@@ -116,24 +152,38 @@ class _WipeSectionState extends State<WipeSection> {
   Future<void> _ask() async {
     final word = await _askForTheWord();
     if (word == null || !mounted) return;
-    if (word.trim().toLowerCase() != 'delete') {
-      setState(() => _said = 'Not deleted: the word was not “delete”.');
+    // The short ID as shown or typed without its dot, in either case; the
+    // server checks it the same way.
+    String plain(String s) =>
+        s.trim().toLowerCase().replaceAll(RegExp('[·\\- ]'), '');
+    if (plain(word) != plain(_word)) {
+      setState(() => _said = 'Not deleted: that was not “$_word”.');
       return;
     }
     setState(() => _said = 'Deleting…');
-    final (status, answer) = await widget.api.send('POST', '/operator/wipe', {
-      'confirm': 'delete',
-    });
+    final (status, answer) = switch (widget.library) {
+      final library? => await widget.api.send(
+        'DELETE',
+        '/operator/libraries/${Uri.encodeComponent(library.id)}',
+        {'confirm': word.trim()},
+      ),
+      null => await widget.api.send('POST', '/operator/wipe', {
+        'confirm': 'delete',
+      }),
+    };
     if (!mounted) return;
-    // 409 is a deletion already running: follow that one rather than start
-    // another.
-    if (status == 202 || (status == 409 && answer?['running'] == true)) {
+    // 409 is a deletion already running: follow it when it is this one
+    // rather than start another, and say so when it is the other kind.
+    if (status == 202 ||
+        (status == 409 && answer?['running'] == true && _mine(answer))) {
       return _follow();
     }
     final error = answer?['error'];
     setState(
       () => _said = status == 0
           ? 'The server did not answer.'
+          : status == 409
+          ? 'Another deletion is running. Try again when it has finished.'
           : error is String && error.isNotEmpty
           ? error
           : 'The server said $status.',
@@ -145,56 +195,79 @@ class _WipeSectionState extends State<WipeSection> {
     String? typed;
     await showConsoleDialog(
       context,
-      'Delete synced data?',
-      _WordBody(onAnswer: (word) => typed = word),
+      widget.library == null
+          ? 'Delete synced data?'
+          : 'Delete this library from the server?',
+      _WordBody(
+        warning: widget.library == null
+            ? 'This deletes everything on this server: every library, every '
+                  'paired device and the recovery code. Each device keeps its '
+                  'own library and must be connected again. It cannot be '
+                  'undone.\n\nType delete to confirm.'
+            : 'This deletes this library from the server: its entries, its '
+                  'pictures, its paired devices and its recovery code. The '
+                  'other libraries stay. Each of its devices keeps its own '
+                  'copy and must be connected again to sync here. It cannot '
+                  'be undone.\n\nType $_word to confirm.',
+        onAnswer: (word) => typed = word,
+      ),
       done: false,
     );
     return typed;
   }
 
   @override
-  Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.only(bottom: 30),
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(
-          'Delete synced data',
-          style: Ar.headingStyle(19, forText: 'Delete synced data'),
-        ),
-        const SizedBox(height: 4),
-        Text(
-          'Deletes everything on this server: every library, every paired '
-          'device and recovery code. Each device keeps its own library and '
-          'must be connected again, the first one with only the address, the '
-          'others with a code.',
-          style: Ar.bodyStyle(13.5, color: Ar.dim(0.6), height: 1.5),
-        ),
-        const SizedBox(height: 14),
-        PillButton(
-          label: 'Delete synced data…',
-          icon: Icons.delete_outline,
-          height: 40,
-          onTap: _following ? null : _ask,
-        ),
-        if (_following) ...[
+  Widget build(BuildContext context) {
+    final whole = widget.library == null;
+    final title = whole
+        ? 'Delete synced data'
+        : 'Delete this library from the server';
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 30),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(title, style: Ar.headingStyle(19, forText: title)),
+          const SizedBox(height: 4),
+          Text(
+            whole
+                ? 'Deletes everything on this server: every library, every '
+                      'paired device and recovery code. Each device keeps its '
+                      'own library and must be connected again, the first one '
+                      'with a server code, the others with a code from the app.'
+                : 'Deletes this library and its paired devices from the '
+                      'server; the other libraries stay. Its devices keep their '
+                      'own copies, and show as unpaired.',
+            style: Ar.bodyStyle(13.5, color: Ar.dim(0.6), height: 1.5),
+          ),
           const SizedBox(height: 14),
-          LinearProgressIndicator(value: _progress),
+          PillButton(
+            label: '$title…',
+            icon: Icons.delete_outline,
+            height: 40,
+            onTap: _following ? null : _ask,
+          ),
+          if (_following) ...[
+            const SizedBox(height: 14),
+            LinearProgressIndicator(value: _progress),
+          ],
+          if (_said case final said?) ...[
+            const SizedBox(height: 10),
+            Text(said, style: Ar.bodyStyle(13.5)),
+          ],
         ],
-        if (_said case final said?) ...[
-          const SizedBox(height: 10),
-          Text(said, style: Ar.bodyStyle(13.5)),
-        ],
-      ],
-    ),
-  );
+      ),
+    );
+  }
 }
 
 /// The dialog's body. It owns its controller so that the controller lives as
 /// long as the field does, exit animation included.
 class _WordBody extends StatefulWidget {
-  const _WordBody({required this.onAnswer});
+  const _WordBody({required this.warning, required this.onAnswer});
 
+  /// What is deleted, and what to type.
+  final String warning;
   final ValueChanged<String> onAnswer;
 
   @override
@@ -226,10 +299,7 @@ class _WordBodyState extends State<_WordBody> {
     mainAxisSize: MainAxisSize.min,
     children: [
       Text(
-        'This deletes everything on this server: every library, every '
-        'paired device and the recovery code. Each device keeps its own '
-        'library and must be connected again. It cannot be undone.'
-        '\n\nType delete to confirm.',
+        widget.warning,
         style: Ar.bodyStyle(13.5, color: Ar.dim(0.7), height: 1.55),
       ),
       const SizedBox(height: 12),

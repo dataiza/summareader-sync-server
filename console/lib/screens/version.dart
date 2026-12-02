@@ -8,3 +8,8 @@
 /// Kept in step with pubspec.yaml, and through that with the server it supervises:
 /// one release, one number, however many programs it is spread across.
 const consoleVersion = '4.0.0';
+
+/// What the page's browser tab is called: the name and the version, so a tab
+/// says which server it is before it is looked at. index.html carries the
+/// plain name, for the moment before this is running.
+const pageTitle = 'SummaReader Sync Server $consoleVersion';

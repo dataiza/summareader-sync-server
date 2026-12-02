@@ -179,6 +179,11 @@ func joinDeviceSigned(app core.App, sign, nonce, key, signature, label string) (
 // joinAccount is what both ways of joining end in: an ordinary enrolment,
 // counted against the account's allowance and told to its other devices.
 func joinAccount(app core.App, accountID, label string) (*Device, error) {
+	// The library is being emptied or deleted: the caller waits, and the
+	// failed transaction around this keeps the code unspent.
+	if wipeRunning(accountID) {
+		return nil, ErrWipeRunning
+	}
 	if !enrolLimit.allow(accountID) {
 		return nil, ErrRateLimited
 	}

@@ -14,9 +14,10 @@ import (
 
 // The operator routes behind the web page (webpage.go), for a server with no
 // desktop console beside it: the server code is drawn as the console draws it
-// (console/lib/screens/pairing.dart is the contract), and the device list and
-// the wipe act on the whole server. All of them want the operator token and answer
-// as if absent when no token is set.
+// (console/lib/screens/pairing.dart is the contract), the device list and the
+// wipe act on the whole server, and one library can be deleted on its own.
+// All of them want the operator token and answer as if absent when no token
+// is set.
 
 // Nothing on the page or behind it may come from anywhere else, or sit in a
 // cache: what it shows is a live device token.
@@ -137,8 +138,9 @@ type operatorWipeRequest struct {
 	Confirm string `json:"confirm"`
 }
 
-// How far the page's wipe has got. One for the whole server: the page empties
-// every library at once, and there is one page.
+// How far the page's wipe has got. One for the whole server, shared by the
+// whole-server wipe and the deletion of one library (card 1203): only one of
+// either runs at a time, so neither can delete under the other.
 type wipeProgress struct {
 	Running        bool `json:"running"`
 	EntriesTotal   int  `json:"entries_total"`
@@ -146,9 +148,12 @@ type wipeProgress struct {
 	BlobsTotal     int  `json:"blobs_total"`
 	BlobsRemoved   int  `json:"blobs_removed"`
 	// Rewriting the file after the rows went; see compactAfterWipe.
-	Compacting bool   `json:"compacting,omitempty"`
-	Done       bool   `json:"done"`
-	Error      string `json:"error,omitempty"`
+	Compacting bool `json:"compacting,omitempty"`
+	Done       bool `json:"done"`
+	// The library being deleted, by its id, when the run is one library's
+	// rather than the whole server's. Card 1203.
+	Library string `json:"library,omitempty"`
+	Error   string `json:"error,omitempty"`
 }
 
 var (
@@ -228,11 +233,13 @@ func handleOperatorWipe(e *core.RequestEvent) error {
 		ids = append(ids, account.Id)
 	}
 	operatorWipe = progress
-	go runOperatorWipe(e.App, ids)
+	go runOperatorWipe(e.App, ids, removeAllAccounts, compactAfterWipe, "server emptied from the server page")
 	return e.JSON(http.StatusAccepted, progress)
 }
 
-func runOperatorWipe(app core.App, ids []string) {
+// runOperatorWipe empties each account in ids, then calls remove for what the
+// per-account wipe keeps, then compact. done is what the log says at the end.
+func runOperatorWipe(app core.App, ids []string, remove func(core.App) error, compact func(core.App), done string) {
 	tally := func(entries, blobs int) {
 		operatorWipeMu.Lock()
 		operatorWipe.EntriesRemoved += entries
@@ -251,13 +258,13 @@ func runOperatorWipe(app core.App, ids []string) {
 	if failed == nil {
 		// The accounts' own rows go with the accounts, so no wipe event is
 		// written: nobody is left to read it.
-		failed = removeAllAccounts(app)
+		failed = remove(app)
 	}
 	if failed == nil {
 		operatorWipeMu.Lock()
 		operatorWipe.Compacting = true
 		operatorWipeMu.Unlock()
-		compactAfterWipe(app)
+		compact(app)
 	}
 	for _, id := range ids {
 		endWipe(id)
@@ -272,8 +279,109 @@ func runOperatorWipe(app core.App, ids []string) {
 		operatorWipe.Error = "could not delete everything"
 		return
 	}
-	app.Logger().Warn("server emptied from the server page",
+	app.Logger().Warn(done,
 		"entries", operatorWipe.EntriesRemoved, "blobs", operatorWipe.BlobsRemoved)
+}
+
+// A library's short ID: the first eight characters of its id, as the screens
+// and the app show it (abcd·efgh). Card 1201.
+func shortIDOf(id string) string {
+	if len(id) < 8 {
+		return id
+	}
+	return id[:8]
+}
+
+// What was typed to confirm a library's deletion, as the id's own characters:
+// lower case, without the dot the screens draw or a hyphen or space typed in
+// its place.
+func typedShortID(typed string) string {
+	return strings.ToLower(strings.NewReplacer("·", "", "-", "", " ", "").Replace(strings.TrimSpace(typed)))
+}
+
+// handleOperatorDeleteLibrary deletes one library from the server, from the
+// library's own view on the page or in the window. Card 1203.
+//
+// Its entries and pictures go as a device's own wipe takes them, and then its
+// devices, its events and the account itself, which holds the recovery
+// verifier: the other libraries are untouched. Its devices keep their own
+// copies; their tokens are refused afterwards, which the app reads as
+// unpaired.
+//
+// "confirm" must be the library's short ID, not a fixed word, so that the
+// wrong library cannot be deleted by habit. It runs in the background on the
+// same progress as the whole-server wipe (GET /operator/wipe, which names the
+// library), and is refused while either is running.
+func handleOperatorDeleteLibrary(e *core.RequestEvent) error {
+	noStore(e)
+	if plainHTTP(e) {
+		return e.NotFoundError("", nil)
+	}
+	if ok, err := operatorOK(e); !ok {
+		return err
+	}
+	id := e.Request.PathValue("id")
+	if _, err := e.App.FindRecordById(collAccounts, id); err != nil {
+		return e.NotFoundError("", nil)
+	}
+	var body operatorWipeRequest
+	_ = e.BindBody(&body)
+	if typedShortID(body.Confirm) != strings.ToLower(shortIDOf(id)) {
+		return e.JSON(http.StatusBadRequest, map[string]string{"error": "not confirmed"})
+	}
+
+	// Held from the check to the start, as the whole-server wipe holds it.
+	operatorWipeMu.Lock()
+	defer operatorWipeMu.Unlock()
+	if operatorWipe.Running {
+		return e.JSON(http.StatusConflict, operatorWipe)
+	}
+	entries, err := e.App.CountRecords(collEntries, dbx.HashExp{"account": id})
+	if err != nil {
+		return e.JSON(http.StatusInternalServerError, map[string]string{"error": "unavailable"})
+	}
+	blobs, err := e.App.CountRecords(collBlobs, dbx.HashExp{"account": id})
+	if err != nil {
+		return e.JSON(http.StatusInternalServerError, map[string]string{"error": "unavailable"})
+	}
+	// Uploads to this library wait from here, as they do for a device's wipe.
+	if !beginWipe(id) {
+		return e.JSON(http.StatusConflict, map[string]string{"error": "a deletion is already running"})
+	}
+	progress := wipeProgress{
+		Running:      true,
+		Library:      id,
+		EntriesTotal: int(entries),
+		BlobsTotal:   int(blobs),
+	}
+	operatorWipe = progress
+	remove := func(app core.App) error { return removeAccount(app, id) }
+	// Compacted only when most of the file is free, as after a move: the
+	// other libraries are live, and a full rewrite would hold every upload
+	// behind its lock, with no check that the volume has room for it.
+	compact := func(app core.App) { compactIfMostlyFree(app) }
+	go runOperatorWipe(e.App, []string{id}, remove, compact, "library deleted from the server page")
+	return e.JSON(http.StatusAccepted, progress)
+}
+
+// removeAccount deletes what wipeAccount keeps of one account: its devices,
+// its events and the account row, in one transaction, so a failure leaves the
+// library whole and the delete can be run again. Anything that arrived while
+// the wipe ran - a device enrolled, an event written - goes with it.
+func removeAccount(app core.App, id string) error {
+	err := app.RunInTransaction(func(tx core.App) error {
+		for _, table := range []string{collDevices, collEvents, collEntries, collBlobs} {
+			if _, err := tx.DB().Delete(table, dbx.HashExp{"account": id}).Execute(); err != nil {
+				return err
+			}
+		}
+		_, err := tx.DB().Delete(collAccounts, dbx.HashExp{"id": id}).Execute()
+		return err
+	})
+	if err != nil {
+		app.Logger().Error("could not remove the library", "account", id, "error", err)
+	}
+	return err
 }
 
 // removeAllAccounts deletes what the per-account wipe keeps: devices, events
