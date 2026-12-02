@@ -129,7 +129,9 @@ func handleIssueInvite(e *core.RequestEvent) error {
 	if ok, err := operatorOK(e); !ok {
 		return err
 	}
-	if operatorWipeNow().Running {
+	// The whole-server wipe deletes unspent codes, so one issued meanwhile
+	// could vanish; deleting one library leaves them be.
+	if progress := operatorWipeNow(); progress.Running && progress.Library == "" {
 		return wipeInProgress(e)
 	}
 	fingerprint, err := pairingFingerprint(e)

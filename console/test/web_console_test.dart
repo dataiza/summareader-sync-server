@@ -116,7 +116,15 @@ class _Server {
       ('POST', '/operator/wipe') => (202, _wipe(running: true)),
       ('DELETE', final library)
           when library.startsWith('/operator/libraries/') =>
-        (202, _wipe(running: true, library: library.split('/').last)),
+        () {
+          // Gone from the list from here on, as it is when the server ends.
+          final id = library.split('/').last;
+          libraryRows = [
+            for (final row in libraryRows)
+              if (row['id'] != id) row,
+          ];
+          return (202, _wipe(running: true, library: id));
+        }(),
       ('GET', '/operator/wipe') => (
         200,
         wipes.length > 1 ? wipes.removeAt(0) : wipes.single,
@@ -652,6 +660,14 @@ void main() {
         findsOneWidget,
       );
       expect(find.byType(LinearProgressIndicator), findsOneWidget);
+
+      // The view closes with the library; the list says what went.
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.pump();
+      await tester.pump();
+      expect(find.text('Libraries'), findsOneWidget);
+      expect(find.text('Deleted Work (4 entries).'), findsOneWidget);
+      expect(find.text('Home'), findsOneWidget);
     });
 
     testWidgets('the whole-server section does not follow a library\'s', (

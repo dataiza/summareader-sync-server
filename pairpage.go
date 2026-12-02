@@ -233,13 +233,13 @@ func handleOperatorWipe(e *core.RequestEvent) error {
 		ids = append(ids, account.Id)
 	}
 	operatorWipe = progress
-	go runOperatorWipe(e.App, ids, removeAllAccounts, "server emptied from the server page")
+	go runOperatorWipe(e.App, ids, removeAllAccounts, compactAfterWipe, "server emptied from the server page")
 	return e.JSON(http.StatusAccepted, progress)
 }
 
 // runOperatorWipe empties each account in ids, then calls remove for what the
-// per-account wipe keeps, then compacts. done is what the log says at the end.
-func runOperatorWipe(app core.App, ids []string, remove func(core.App) error, done string) {
+// per-account wipe keeps, then compact. done is what the log says at the end.
+func runOperatorWipe(app core.App, ids []string, remove func(core.App) error, compact func(core.App), done string) {
 	tally := func(entries, blobs int) {
 		operatorWipeMu.Lock()
 		operatorWipe.EntriesRemoved += entries
@@ -264,7 +264,7 @@ func runOperatorWipe(app core.App, ids []string, remove func(core.App) error, do
 		operatorWipeMu.Lock()
 		operatorWipe.Compacting = true
 		operatorWipeMu.Unlock()
-		compactAfterWipe(app)
+		compact(app)
 	}
 	for _, id := range ids {
 		endWipe(id)
@@ -356,7 +356,11 @@ func handleOperatorDeleteLibrary(e *core.RequestEvent) error {
 	}
 	operatorWipe = progress
 	remove := func(app core.App) error { return removeAccount(app, id) }
-	go runOperatorWipe(e.App, []string{id}, remove, "library deleted from the server page")
+	// Compacted only when most of the file is free, as after a move: the
+	// other libraries are live, and a full rewrite would hold every upload
+	// behind its lock, with no check that the volume has room for it.
+	compact := func(app core.App) { compactIfMostlyFree(app) }
+	go runOperatorWipe(e.App, []string{id}, remove, compact, "library deleted from the server page")
 	return e.JSON(http.StatusAccepted, progress)
 }
 

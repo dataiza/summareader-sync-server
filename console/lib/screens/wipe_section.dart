@@ -28,7 +28,12 @@ class WipeSection extends StatefulWidget {
     required this.api,
     required this.done,
     this.library,
+    this.onDeleted,
   });
+
+  /// Told what went when a library's deletion ends well, so the list it
+  /// returns to can say so.
+  final ValueChanged<String>? onDeleted;
 
   final ServerApi api;
 
@@ -130,6 +135,11 @@ class _WipeSectionState extends State<WipeSection> {
           : 'Deleted ${plural(entries, 'entry')} and '
                 '${plural(blobs, 'picture')}.',
     );
+    if (widget.library case final library?
+        when p['done'] == true && !(error is String && error.isNotEmpty)) {
+      final name = library.label.isEmpty ? shortId(library.id) : library.label;
+      widget.onDeleted?.call('Deleted $name (${plural(entries, 'entry')}).');
+    }
     unawaited(widget.done());
   }
 

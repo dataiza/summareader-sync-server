@@ -63,12 +63,14 @@ Widget? wipeFooter({
   ServerApi? own,
   required Future<void> Function() done,
   ServerLibrary? library,
+  ValueChanged<String>? onDeleted,
 }) => switch (system ?? own) {
   final api? => WipeSection(
     key: ValueKey((api, library?.id)),
     api: api,
     done: done,
     library: library,
+    onDeleted: onDeleted,
   ),
   null => null,
 };
@@ -1427,11 +1429,12 @@ class _ConsoleScreenState extends State<ConsoleScreen>
       null => null,
     },
     footer: wipeFooter(system: _systemApi, own: _ownApi, done: _refresh),
-    libraryFooter: (library) => wipeFooter(
+    libraryFooter: (library, said) => wipeFooter(
       system: _systemApi,
       own: _ownApi,
       done: _refresh,
       library: library,
+      onDeleted: said,
     ),
     onRename: _renameDevice,
     onRevoke: _revokeDevice,

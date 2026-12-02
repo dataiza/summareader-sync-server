@@ -413,8 +413,10 @@ operator token; the dot may be left out or typed as `-`, in either case): its
 entries and pictures, its paired devices, its events and its recovery code,
 and the library itself. The other libraries are untouched. Its devices keep
 their own copies; their tokens are refused afterwards with 401, so the app
-shows them as unpaired. It is compacted afterwards and followed on the same
-progress as *Delete synced data* (`GET /operator/wipe`, which then carries the
+shows them as unpaired, and the library list says *Deleted <name> (N
+entries).* The database is compacted afterwards only when more than half of
+it is free space, as after a move, since the other libraries are in use
+meanwhile. It is followed on the same progress as *Delete synced data* (`GET /operator/wipe`, which then carries the
 library's `id` as `library`), and only one deletion of either kind runs at a
 time: the other is answered 409 until it ends.
 
@@ -422,7 +424,9 @@ The deletion runs on the server, a few thousand rows at a time, and the page
 shows how far it has got; a reload
 picks the progress up again, and a second press while it runs starts nothing
 (`GET /operator/wipe` gives the same figures, on the same token). Uploads, and new
-accounts and devices, are refused with 503 while either kind runs; afterwards a device's
+accounts and devices, are refused with 503 while *Delete synced data* runs;
+while one library is deleted, only that library's uploads, new devices and
+renames are, and the others carry on; afterwards a device's
 token is refused too. If the server stops halfway, the libraries are left partly emptied: delete again to finish it.
 
 The page is off while `--insecure-http` is on. It answers only over TLS, so the

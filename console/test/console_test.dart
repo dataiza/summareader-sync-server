@@ -2242,7 +2242,7 @@ void _librariesAreListed() {
     Future<void> show(
       WidgetTester tester,
       ConsoleState state, {
-      Widget Function(ServerLibrary)? libraryFooter,
+      Widget Function(ServerLibrary, ValueChanged<String>)? libraryFooter,
     }) async {
       tester.view.physicalSize = const Size(1200, 3000);
       tester.view.devicePixelRatio = 1;
@@ -2362,7 +2362,7 @@ void _librariesAreListed() {
       await show(
         tester,
         two,
-        libraryFooter: (library) => Text('footer of ${library.id}'),
+        libraryFooter: (library, _) => Text('footer of ${library.id}'),
       );
       await tester.tap(find.text('Unnamed'));
       await tester.pump();

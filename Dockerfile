@@ -1,13 +1,15 @@
 # The operator's web page. Flutter compiles it to static files that the Go
-# stage embeds, so the host needs no Flutter. It runs on the build platform
-# because the output is the same whichever architecture the image is for.
+# stage embeds, so the host needs no Flutter.
 #
 # Flutter is installed here from the official stable archive, at the version
 # CI builds with. The cirruslabs image this used is published up to 3.44.0
 # only, whose Dart is older than the 3.13 the console needs (window_manager),
-# so the image could not be built from 3.4.0 on. The archive is x64: the
-# build platform has to be too. Bump the three together with CI.
-FROM --platform=$BUILDPLATFORM debian:bookworm-slim AS web
+# so the image could not be built from 3.4.0 on. Bump the version and its
+# checksum together with CI.
+#
+# Always amd64: the Linux archive is x64 only, and the page it builds is the
+# same whichever architecture the image is for.
+FROM --platform=linux/amd64 debian:bookworm-slim AS web
 ARG FLUTTER_VERSION=3.47.0
 ARG FLUTTER_SHA256=26cd99d3d94b1367e6b50535a18aeef0282c10a535bbe3ec493534dcdab75296
 RUN apt-get update \

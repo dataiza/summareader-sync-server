@@ -382,8 +382,11 @@ class ConsoleView extends StatefulWidget {
   final Widget? footer;
 
   /// Drawn at the end of a library's own view, for what the host can do to
-  /// that library and this view cannot: deleting it from the server.
-  final Widget? Function(ServerLibrary library)? libraryFooter;
+  /// that library and this view cannot: deleting it from the server. [said]
+  /// puts a line on the library list, which is where a deletion lands once
+  /// the library, and with it this view, is gone.
+  final Widget? Function(ServerLibrary library, ValueChanged<String> said)?
+  libraryFooter;
 
   @override
   State<ConsoleView> createState() => _ConsoleViewState();
@@ -422,6 +425,9 @@ class _ConsoleViewState extends State<ConsoleView> {
   /// Looked up afresh on every build, so a library deleted while it is open
   /// drops back to the list rather than drawing what is gone.
   String? _library;
+
+  /// What the last library view said on its way out, drawn on the list.
+  String? _said;
 
   ConsoleState get state => widget.state;
 
@@ -496,7 +502,10 @@ class _ConsoleViewState extends State<ConsoleView> {
         ..._deviceGroup(_devicesOf(library)),
       ]),
     ),
-    ?widget.libraryFooter?.call(library),
+    ?widget.libraryFooter?.call(
+      library,
+      (said) => setState(() => _said = said),
+    ),
   ]);
 
   /// The app's name for it, or Unnamed until the app sends one. Drawn as
@@ -925,6 +934,7 @@ class _ConsoleViewState extends State<ConsoleView> {
       'Libraries',
       'Each library this server holds, and the devices that sync it.',
       _card([
+        if (_said case final said?) Text(said, style: Ar.bodyStyle(13.5)),
         if (state.libraryRows.isEmpty && loose.isEmpty)
           Text('No libraries yet.', style: dim),
         for (final library in state.libraryRows) _libraryRow(library),
@@ -948,7 +958,10 @@ class _ConsoleViewState extends State<ConsoleView> {
 
   Widget _libraryRow(ServerLibrary library) => InkWell(
     borderRadius: BorderRadius.circular(Ar.radiusMd),
-    onTap: () => setState(() => _library = library.id),
+    onTap: () => setState(() {
+      _library = library.id;
+      _said = null;
+    }),
     child: Row(
       children: [
         Expanded(

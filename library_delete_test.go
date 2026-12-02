@@ -197,3 +197,92 @@ func TestDeletingALibraryWantsItsShortIDTokenAndTLS(t *testing.T) {
 	}
 	waitForOperatorWipe(t, app)
 }
+
+// Deleting one library holds that library alone: the others keep enrolling,
+// joining, making libraries and renaming meanwhile, and the one being
+// deleted is told to wait. Review of card 1203.
+func TestDeletingOneLibraryHoldsOnlyThatLibrary(t *testing.T) {
+	freshFailures(t)
+	app := emptyTestApp(t)
+	t.Setenv("SUMMAREADER_OPERATOR_TOKEN", "op")
+	smallBatches(t, 2)
+	gone := fullLibrary(t, app, "Work")
+	other := fullLibrary(t, app, "Home")
+	for _, d := range []*Device{gone, other} {
+		if err := setJoinVerifier(app, d.AccountID, verifierFor(d.AccountID+"-proof")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	code := issueInvite(t, app).Code
+	mux := builtinsMux(t, app)
+	paused, release := pauseAfterFirstBatch(t)
+	if res := deleteLibrary(t, mux, gone.AccountID, shortIDOf(gone.AccountID), true); res.Code != http.StatusAccepted {
+		t.Fatalf("delete answered %d", res.Code)
+	}
+	<-paused
+
+	calls := func(d *Device) map[string]*httptest.ResponseRecorder {
+		return map[string]*httptest.ResponseRecorder{
+			"enroll": askAs(mux, d.Token, http.MethodPost, "/enroll", `{"label":"Tablet"}`),
+			"create": askAs(mux, d.Token, http.MethodPost, "/accounts", `{"label":"Tablet"}`),
+			"rename": askAs(mux, d.Token, http.MethodPost, "/library", `{"label":"New name"}`),
+			"join":   ask(mux, http.MethodPost, "/join", fromLAN, `{"proof":"`+d.AccountID+`-proof","label":"Tablet"}`),
+		}
+	}
+	for name, res := range calls(other) {
+		if res.Code != http.StatusOK {
+			t.Errorf("another library's %s during the delete answered %d: %s", name, res.Code, res.Body.String())
+		}
+	}
+	for name, res := range calls(gone) {
+		if res.Code != http.StatusServiceUnavailable {
+			t.Errorf("the deleted library's %s during the delete answered %d", name, res.Code)
+		}
+	}
+	if res, err := callPairing(t, app, handleIssueInvite, http.MethodPost, "h", "op", ""); err != nil || res.Code != http.StatusOK {
+		t.Errorf("issuing a server code during the delete: %v %d", err, res.Code)
+	}
+	if res := spend(t, app, fromLAN, `{"invite":"`+code+`"}`); res.Code != http.StatusOK {
+		t.Errorf("a server code during the delete answered %d: %s", res.Code, res.Body.String())
+	}
+	release()
+	waitForOperatorWipe(t, app)
+	if n := rowsOf(t, app, collDevices, gone.AccountID); n != 0 {
+		t.Fatalf("the deleted library kept %d devices", n)
+	}
+}
+
+// Deleting one library rewrites the file only when most of it is free, as
+// the move does: a full VACUUM holds the write lock for the whole rewrite,
+// and the other libraries are live meanwhile. Review of card 1203.
+func TestDeletingOneLibraryCompactsOnlyWhenMostlyFree(t *testing.T) {
+	app := emptyTestApp(t)
+	t.Setenv("SUMMAREADER_OPERATOR_TOKEN", "op")
+	gone := fullLibrary(t, app, "Work")
+	kept := fullLibrary(t, app, "Home")
+	body := strings.Repeat("ciphertext ", 2000)
+	for i := 0; i < 100; i++ {
+		if _, err := appendEntry(app, kept.AccountID, kept.DeviceID, body); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i := 0; i < 20; i++ {
+		if _, err := appendEntry(app, gone.AccountID, gone.DeviceID, body); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mux := builtinsMux(t, app)
+	if res := deleteLibrary(t, mux, gone.AccountID, shortIDOf(gone.AccountID), true); res.Code != http.StatusAccepted {
+		t.Fatalf("delete answered %d", res.Code)
+	}
+	waitForOperatorWipe(t, app)
+	var free struct {
+		N int64 `db:"n"`
+	}
+	if err := app.DB().NewQuery("SELECT freelist_count AS n FROM pragma_freelist_count()").One(&free); err != nil {
+		t.Fatal(err)
+	}
+	if free.N == 0 {
+		t.Fatal("the file was rewritten although most of it is still in use")
+	}
+}
