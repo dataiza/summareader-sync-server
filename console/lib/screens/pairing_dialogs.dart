@@ -137,6 +137,11 @@ class _InviteBodyState extends State<_InviteBody> {
   // Redrawn on every change of the choice rather than drawn once from a guess.
   late var _chosen = widget.hosts.isEmpty ? null : widget.hosts.first;
 
+  /// Whether every address is offered rather than the chosen one alone. A
+  /// desktop with Docker or Kubernetes on it has a dozen, and the first is
+  /// the one a phone should use; the rest are there for when it is not.
+  var _allHosts = false;
+
   @override
   Widget build(BuildContext context) {
     final chosen = _chosen;
@@ -246,10 +251,17 @@ class _InviteBodyState extends State<_InviteBody> {
             runSpacing: 6,
             children: [
               for (final host in widget.hosts)
-                Segment(
-                  label: host.toString(),
-                  selected: host == chosen,
-                  onTap: () => setState(() => _chosen = host),
+                if (_allHosts || host == chosen)
+                  Segment(
+                    label: host.toString(),
+                    selected: host == chosen,
+                    onTap: () => setState(() => _chosen = host),
+                  ),
+              if (!_allHosts)
+                PillButton(
+                  label: 'Other addresses',
+                  height: 32,
+                  onTap: () => setState(() => _allHosts = true),
                 ),
             ],
           ),

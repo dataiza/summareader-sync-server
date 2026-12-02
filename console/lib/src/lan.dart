@@ -50,7 +50,8 @@ List<LanAddr> orderLanAddrs(List<LanAddr> addrs) => [
 
 /// Recognises the interfaces that exist for software on this machine to talk
 /// to itself. Named by prefix because that is how the tools that create them
-/// name them, and a phone can reach none of them.
+/// name them, and a phone can reach none of them. Kubernetes and its network
+/// plugins make several of their own.
 bool virtualIface(String name) => const [
   'docker',
   'br-',
@@ -61,4 +62,8 @@ bool virtualIface(String name) => const [
   'vmnet',
   'tun',
   'tap',
+  'k8s-',
+  'cni',
+  'flannel',
+  'cali',
 ].any(name.startsWith);
