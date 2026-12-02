@@ -83,6 +83,10 @@ func createAccount(app core.App, label, deviceLabel string) (*Device, error) {
 	if err != nil {
 		return nil, err
 	}
+	logID, err := newLogID()
+	if err != nil {
+		return nil, err
+	}
 
 	var device *Device
 	err = app.RunInTransaction(func(tx core.App) error {
@@ -93,6 +97,7 @@ func createAccount(app core.App, label, deviceLabel string) (*Device, error) {
 		account := core.NewRecord(accounts)
 		account.Set("seq", 0)
 		account.Set("label", label)
+		account.Set("log_id", logID)
 		if err := tx.Save(account); err != nil {
 			return err
 		}

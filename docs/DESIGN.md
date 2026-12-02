@@ -10,8 +10,14 @@ POST /append-batch    -> {"seq": n, "count": k}   # up to 500, one transaction
 GET  /from/{seq}      -> {"entries": [...]}   entries strictly after seq
 PUT  /blob/{name}     content-addressed, idempotent
 GET  /blob/{name}
-GET  /subscribe       -> {"head": n}          a change hint, no payload
+GET  /subscribe       -> {"head": n, "log": id}   a change hint, no payload
 ```
+
+`log` names the log the head counts in. It is set when a library is made and
+replaced whenever its log is emptied, so a device whose stored `log` differs
+knows it is reading a different log even after the new one has grown past
+where it left off; the head alone cannot say so. An added field, not a sixth
+operation: an older client ignores it, an older server leaves it out.
 
 `/append-batch` is the same operation many at a time, not a sixth: optional,
 all-or-nothing, and answered with 404 by a server that predates it, which the

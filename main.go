@@ -896,8 +896,12 @@ func handleSubscribe(e *core.RequestEvent) error {
 	// in the same round trip that told it the log is empty.
 	receipt, _ := receiptFor(e.App, accountID)
 
+	// Which log the head counts in. A head on its own cannot say that the
+	// log was emptied and has since grown past where a device left off; a
+	// changed log id can. Card 1217.
 	return e.JSON(http.StatusOK, map[string]any{
 		"head":    head,
+		"log":     logIDFor(e.App, accountID),
 		"receipt": receipt,
 	})
 }
