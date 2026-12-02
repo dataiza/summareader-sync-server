@@ -438,6 +438,11 @@ func registerRoutes(e *core.ServeEvent) error {
 	e.Router.GET("/from/{seq}", handleReadFrom)
 	e.Router.PUT("/blob/{name}", handlePutBlob).BindFunc(logOnlyFailures)
 	e.Router.GET("/blob/{name}", handleGetBlob).BindFunc(logOnlyFailures)
+	// putBlob many at a time, as /append-batch is append. On a networked
+	// volume each picture's file sync costs about 40 ms, and syncs made
+	// together share it; one request per picture could only ever have six in
+	// flight. Card 1223.
+	e.Router.POST("/blob-batch", handlePutBlobBatch).BindFunc(logOnlyFailures)
 	e.Router.GET("/subscribe", handleSubscribe)
 
 	// Deletion is a separate, deliberate operation — never folded into
@@ -805,6 +810,66 @@ func handlePutBlob(e *core.RequestEvent) error {
 		})
 	}
 	return e.JSON(http.StatusOK, map[string]string{"name": name})
+}
+
+type blobBatchRequest struct {
+	Blobs []blobUpload `json:"blobs"`
+}
+
+// handlePutBlobBatch is handlePutBlob for many pictures, answered as it is,
+// with the count of pictures taken in place of the name.
+//
+// Optional, as /append-batch is: a server that predates it answers 404, and a
+// device takes that as "send them one at a time".
+func handlePutBlobBatch(e *core.RequestEvent) error {
+	accountID, _, err := authenticate(e)
+	if err != nil {
+		return authFailed(e, err)
+	}
+
+	// Not between a wipe's batches; see wipeInProgress.
+	if wipeRunning(accountID) {
+		return wipeInProgress(e)
+	}
+
+	var body blobBatchRequest
+	if err := e.BindBody(&body); err != nil || len(body.Blobs) == 0 {
+		return e.JSON(http.StatusBadRequest, map[string]string{
+			"error": "blobs required",
+		})
+	}
+	for _, blob := range body.Blobs {
+		if blob.Name == "" || blob.Payload == "" {
+			return e.JSON(http.StatusBadRequest, map[string]string{
+				"error": "name and payload required",
+			})
+		}
+	}
+
+	if err := putBlobs(e.App, accountID, body.Blobs); err != nil {
+		if errors.Is(err, ErrBatchTooLarge) {
+			return e.JSON(http.StatusRequestEntityTooLarge, map[string]any{
+				"error":     "batch too large",
+				"max":       maxBlobBatch,
+				"max_bytes": maxBlobBytes,
+			})
+		}
+		if errors.Is(err, ErrQuotaExceeded) {
+			return e.JSON(http.StatusInsufficientStorage, quotaError)
+		}
+		if errors.Is(err, ErrWipeRunning) {
+			return wipeInProgress(e)
+		}
+		if errors.Is(err, ErrBadBlobName) {
+			return e.JSON(http.StatusBadRequest, map[string]string{
+				"error": "name not allowed",
+			})
+		}
+		return e.JSON(http.StatusInternalServerError, map[string]string{
+			"error": "store failed",
+		})
+	}
+	return e.JSON(http.StatusOK, map[string]int{"count": len(body.Blobs)})
 }
 
 func handleGetBlob(e *core.RequestEvent) error {

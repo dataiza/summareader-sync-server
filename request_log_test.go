@@ -69,6 +69,7 @@ func TestBlobsAndBatchesLogOnlyFailures(t *testing.T) {
 		{http.MethodPut, "/blob/ok-upload", `{"payload":"x"}`},
 		{http.MethodGet, "/blob/ok-upload", ""},
 		{http.MethodPost, "/append-batch", `{"payloads":["x"]}`},
+		{http.MethodPost, "/blob-batch", `{"blobs":[{"name":"ok-batch","payload":"x"}]}`},
 	}
 	for _, r := range successes {
 		if code := askAs(mux, "good-token", r.method, r.path, r.body).Code; code != http.StatusOK {
@@ -88,6 +89,8 @@ func TestBlobsAndBatchesLogOnlyFailures(t *testing.T) {
 		{http.MethodPut, "/blob/empty-upload", "good-token", `{}`, http.StatusBadRequest},
 		{http.MethodGet, "/blob/no-such-blob", "good-token", "", http.StatusNotFound},
 		{http.MethodPost, "/append-batch?refused", "made-up", `{"payloads":["x"]}`, http.StatusUnauthorized},
+		{http.MethodPost, "/blob-batch?refused", "made-up", `{"blobs":[{"name":"a","payload":"x"}]}`, http.StatusUnauthorized},
+		{http.MethodPost, "/blob-batch?empty", "good-token", `{"blobs":[]}`, http.StatusBadRequest},
 	}
 	for _, r := range failures {
 		if code := askAs(mux, r.token, r.method, r.path, r.body).Code; code != r.code {

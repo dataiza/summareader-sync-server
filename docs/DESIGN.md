@@ -9,6 +9,7 @@ POST /append          -> {"seq": n}
 POST /append-batch    -> {"seq": n, "count": k}   # up to 500, one transaction
 GET  /from/{seq}      -> {"entries": [...]}   entries strictly after seq
 PUT  /blob/{name}     content-addressed, idempotent
+POST /blob-batch      -> {"count": k}   # up to 100 and 20 MB, rows in one transaction
 GET  /blob/{name}
 GET  /subscribe       -> {"head": n, "log": id}   a change hint, no payload
 ```
@@ -23,7 +24,9 @@ operation: an older client ignores it, an older server leaves it out.
 all-or-nothing, and answered with 404 by a server that predates it, which the
 client takes as "send them one at a time". It exists because the work per
 record is 0.35 ms and the round-trip to reach it is twenty or more, so a first
-sync of a real library was almost entirely waiting.
+sync of a real library was almost entirely waiting. `/blob-batch` is the same
+for pictures, and for the same kind of reason: on a networked volume each
+picture's file sync costs about 40 ms, and syncs made at once share it.
 
 Plus `GET /instance`, which is not part of the contract. It exists so a client
 can tell "different server" from "same server, no data" — without it, pointing

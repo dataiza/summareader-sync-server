@@ -603,3 +603,97 @@ func TestADownloadWithTheAccountDirectoryGoneKeepsTheRow(t *testing.T) {
 		t.Fatal("the row was dropped with its whole directory gone")
 	}
 }
+
+// Card 1223: many pictures in one request, their files synced together and
+// their rows committed in one transaction.
+
+func TestABatchStoresEachPictureOnceAndSkipsTheStoredOnes(t *testing.T) {
+	app, account := newTestApp(t)
+	if err := putBlob(app, account, "a", "first"); err != nil {
+		t.Fatal(err)
+	}
+	batch := []blobUpload{{"a", "again"}, {"b", "bee"}, {"c", "sea"}, {"c", "sea"}}
+	if err := putBlobs(app, account, batch); err != nil {
+		t.Fatal(err)
+	}
+	for name, want := range map[string]string{"a": "first", "b": "bee", "c": "sea"} {
+		if got, err := getBlob(app, account, name); err != nil || got != want {
+			t.Errorf("%s reads back %q, %v", name, got, err)
+		}
+		if row := blobRow(t, app, account, name); row.GetInt("size") != len(want) {
+			t.Errorf("%s row size %d", name, row.GetInt("size"))
+		}
+	}
+	if n, _ := app.CountRecords(collBlobs); n != 3 {
+		t.Fatalf("%d rows, want 3", n)
+	}
+}
+
+// The test the durability order is for: one file of the batch cannot be
+// written, and no row of the batch is committed, so none names a file that is
+// not there.
+func TestAFileFailingMidBatchCommitsNoRow(t *testing.T) {
+	app, account := newTestApp(t)
+	// A non-empty directory where one picture's file belongs: its rename fails.
+	if err := os.MkdirAll(filepath.Join(blobPath(app, account, "blocked"), "x"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	batch := []blobUpload{{"one", "1"}, {"blocked", "2"}, {"three", "3"}}
+	if err := putBlobs(app, account, batch); err == nil {
+		t.Fatal("the batch was taken")
+	}
+	if n, _ := app.CountRecords(collBlobs); n != 0 {
+		t.Fatalf("%d rows committed", n)
+	}
+}
+
+func TestABatchWhoseFileAWipeTookCommitsNoRow(t *testing.T) {
+	app, account := newTestApp(t)
+	afterBlobFile = func() { os.Remove(blobPath(app, account, "two")) }
+	t.Cleanup(func() { afterBlobFile = func() {} })
+
+	err := putBlobs(app, account, []blobUpload{{"one", "1"}, {"two", "2"}})
+	if !errors.Is(err, ErrWipeRunning) {
+		t.Fatalf("err = %v, want ErrWipeRunning", err)
+	}
+	if n, _ := app.CountRecords(collBlobs); n != 0 {
+		t.Fatalf("%d rows committed", n)
+	}
+}
+
+// Each picture fits alone; together they do not.
+func TestABatchIsChargedWhole(t *testing.T) {
+	app, account := newTestApp(t)
+	setQuota(t, app, account, 50)
+	batch := []blobUpload{{"x", strings.Repeat("x", 30)}, {"y", strings.Repeat("y", 30)}}
+	if err := putBlobs(app, account, batch); !errors.Is(err, ErrQuotaExceeded) {
+		t.Fatalf("err = %v, want ErrQuotaExceeded", err)
+	}
+	if n, _ := app.CountRecords(collBlobs); n != 0 {
+		t.Fatalf("%d rows committed", n)
+	}
+}
+
+func TestABatchOutsideTheLimitsWritesNothing(t *testing.T) {
+	app, account := newTestApp(t)
+	tooMany := make([]blobUpload, maxBlobBatch+1)
+	for i := range tooMany {
+		tooMany[i] = blobUpload{fmt.Sprintf("p%d", i), "x"}
+	}
+	half := strings.Repeat("h", maxBlobBytes/2+1)
+	for _, c := range []struct {
+		batch []blobUpload
+		want  error
+	}{
+		{tooMany, ErrBatchTooLarge},
+		{[]blobUpload{{"h1", half}, {"h2", half}}, ErrBatchTooLarge},
+		{[]blobUpload{{"fine", "x"}, {"../up", "x"}}, ErrBadBlobName},
+	} {
+		if err := putBlobs(app, account, c.batch); !errors.Is(err, c.want) {
+			t.Errorf("err = %v, want %v", err, c.want)
+		}
+	}
+	if _, err := os.Stat(blobsDir(app)); !os.IsNotExist(err) {
+		t.Fatalf("something was written: %v", err)
+	}
+}
