@@ -466,11 +466,9 @@ Future<void> showSystemPassword(BuildContext context, SystemLink link) =>
                   style: Ar.bodyStyle(14, weight: FontWeight.w600),
                 ),
               ),
-              PillButton(
+              CopyButton(
                 label: 'Copy',
-                icon: Icons.copy,
-                height: 34,
-                onTap: () => copySecret(link.password),
+                onCopy: () => copySecret(link.password),
               ),
             ],
           ),

@@ -74,6 +74,57 @@ Future<void> copySecret(String secret) async {
   });
 }
 
+/// A copy button that says it copied. Without it a tap on Copy left nothing
+/// behind to show it had worked, and the clipboard is invisible.
+///
+/// The label turns to "Copied" with a tick for two seconds, then back.
+class CopyButton extends StatefulWidget {
+  const CopyButton({
+    super.key,
+    required this.label,
+    required this.onCopy,
+    this.height = 34,
+  });
+
+  final String label;
+  final VoidCallback? onCopy;
+  final double height;
+
+  @override
+  State<CopyButton> createState() => _CopyButtonState();
+}
+
+class _CopyButtonState extends State<CopyButton> {
+  Timer? _done;
+
+  @override
+  void dispose() {
+    _done?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final copied = _done?.isActive ?? false;
+    return PillButton(
+      label: copied ? 'Copied' : widget.label,
+      icon: copied ? Icons.check : Icons.copy,
+      height: widget.height,
+      onTap: widget.onCopy == null
+          ? null
+          : () {
+              widget.onCopy!();
+              _done?.cancel();
+              setState(() {
+                _done = Timer(const Duration(seconds: 2), () {
+                  if (mounted) setState(() {});
+                });
+              });
+            },
+    );
+  }
+}
+
 /// A one-time server code, as a QR and as text, with when it stops working.
 /// Card 1199.
 ///
@@ -229,10 +280,10 @@ class _InviteBodyState extends State<_InviteBody> {
                   // The whole code, because it is what a desktop needs: it
                   // cannot scan its own screen. Card 723.
                   if (payload != null)
-                    PillButton(
+                    CopyButton(
                       label: 'Copy code',
-                      icon: Icons.copy_all_outlined,
-                      onTap: () => copySecret(payload),
+                      height: 36,
+                      onCopy: () => copySecret(payload),
                     ),
                 ],
               ),

@@ -9,6 +9,7 @@ import 'addresses.dart';
 import 'api.dart';
 import 'format.dart';
 import 'pairing.dart';
+import 'pairing_dialogs.dart' show CopyButton;
 import 'version.dart';
 
 /// A release, reduced to the things worth acting on: its version, its image,
@@ -1131,12 +1132,7 @@ class _ConsoleViewState extends State<ConsoleView> {
 
   List<Widget> _webPageButtons() => [
     if (widget.onCopyWebPage != null)
-      PillButton(
-        label: 'Copy web page address',
-        icon: Icons.copy,
-        height: 34,
-        onTap: widget.onCopyWebPage,
-      ),
+      CopyButton(label: 'Copy web page address', onCopy: widget.onCopyWebPage),
     if (widget.onOpenWebPage != null)
       PillButton(
         label: 'Open web page',
@@ -1238,12 +1234,7 @@ class _ConsoleViewState extends State<ConsoleView> {
                   height: 34,
                   onTap: () => setState(() => _showPassword = !_showPassword),
                 ),
-                PillButton(
-                  label: 'Copy',
-                  icon: Icons.copy,
-                  height: 34,
-                  onTap: widget.onCopyPassword,
-                ),
+                CopyButton(label: 'Copy', onCopy: widget.onCopyPassword),
                 PillButton(
                   label: 'Change',
                   height: 34,
