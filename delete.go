@@ -60,6 +60,13 @@ func wipeAccount(app core.App, accountID, deviceName string, replacement bool, o
 		return result, err
 	}
 
+	// Drawn before the transaction so that the only thing that can fail
+	// inside it is the database.
+	logID, err := newLogID()
+	if err != nil {
+		return result, err
+	}
+
 	err = app.RunInTransaction(func(tx core.App) error {
 		// Whatever an upload that was already past its check managed to write
 		// after the last batch goes here, in the same transaction as the
@@ -88,6 +95,11 @@ func wipeAccount(app core.App, accountID, deviceName string, replacement bool, o
 		account.Set("deleted_at", result.DeletedAt)
 		account.Set("deleted_by", deviceName)
 		account.Set("deleted_replacement", replacement)
+		// A new log, so a new name for it: the counter restarting at 1 is
+		// otherwise indistinguishable, from a device's side, from the old log
+		// carrying on. Card 1217. Every path that empties a log comes through
+		// here, which is why the id is replaced here and nowhere else.
+		account.Set("log_id", logID)
 		return tx.Save(account)
 	})
 	if err != nil {
@@ -237,6 +249,15 @@ func receiptFor(app core.App, accountID string) (map[string]any, error) {
 		"deleted_by":  account.GetString("deleted_by"),
 		"replacement": account.GetBool("deleted_replacement"),
 	}, nil
+}
+
+// logIDFor is the account's log id, or empty when it cannot be read.
+func logIDFor(app core.App, accountID string) string {
+	account, err := app.FindRecordById(collAccounts, accountID)
+	if err != nil {
+		return ""
+	}
+	return account.GetString("log_id")
 }
 
 // compactAfterWipe gives the deleted pages back to the disk.

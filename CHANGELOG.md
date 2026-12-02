@@ -6,6 +6,7 @@ release workflow refuses to publish without a section here that names it.
 ## Unreleased
 
 - Picture uploads and downloads and batched appends (`PUT`/`GET /blob/{name}`, `POST /append-batch`) leave a row in the request log only when they are refused or fail. A first sync used to write one per picture and batch, which made the log database the larger of the two and added a write to every upload. Every other route is logged as before.
+- `GET /subscribe` answers `"log"` beside `"head"`: an id for the library's log, made with the library and replaced whenever its log is emptied (a device's wipe, *Delete synced data*, deleting the library). A wiped library counts from 1 again, so once its new log grew past where a device left off, the head alone could not tell the device it was reading a different log; a changed `log` can. Libraries that exist before the upgrade are given one on the first start. Appends leave it alone, and older apps ignore it.
 
 ## 4.2.0
 

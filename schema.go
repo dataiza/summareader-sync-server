@@ -1,6 +1,10 @@
 package main
 
 import (
+	"crypto/rand"
+	"encoding/base64"
+
+	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
 )
 
@@ -123,7 +127,61 @@ func joinVerifierField() *core.TextField {
 	return &core.TextField{Name: "join_verifier", Max: 100}
 }
 
+// Which log this is, as opposed to how far along it is. Card 1217.
+//
+// A wiped library starts counting from 1 again under the same library id on
+// the same server, so a device that was at entry 100,685 of the old log sees
+// nothing wrong once the new one grows past that number, and carries on from
+// there. The head alone cannot tell two logs apart; this can, because every
+// path that empties a log replaces it (wipeAccount) and every new account is
+// given one (createAccount).
+func logIDField() *core.TextField {
+	return &core.TextField{Name: "log_id", Max: 100}
+}
+
+// newLogID is 16 random bytes, base64url without padding: enough that two
+// logs never share one, and short enough to sit beside the head in every
+// answer without anyone minding.
+func newLogID() (string, error) {
+	buf := make([]byte, 16)
+	if _, err := rand.Read(buf); err != nil {
+		return "", err
+	}
+	return base64.RawURLEncoding.EncodeToString(buf), nil
+}
+
+// fillLogIDs gives every account without a log id a fresh one. It runs on
+// every boot, which is how accounts made before the field existed get theirs;
+// a device seeing a log id for the first time has nothing to compare it with,
+// so a fresh one is as good as any. Repeating it touches nothing.
+func fillLogIDs(app core.App) error {
+	records, err := app.FindAllRecords(collAccounts, dbx.HashExp{"log_id": ""})
+	if err != nil {
+		return err
+	}
+	return app.RunInTransaction(func(tx core.App) error {
+		for _, record := range records {
+			id, err := newLogID()
+			if err != nil {
+				return err
+			}
+			record.Set("log_id", id)
+			if err := tx.Save(record); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
 func ensureAccounts(app core.App) error {
+	if err := ensureAccountFields(app); err != nil {
+		return err
+	}
+	return fillLogIDs(app)
+}
+
+func ensureAccountFields(app core.App) error {
 	if existing, err := app.FindCollectionByNameOrId(collAccounts); err == nil {
 		// A server that predates quotas has every other field already. Adding
 		// the missing one here is what upgrades an existing deployment: the
@@ -149,6 +207,10 @@ func ensureAccounts(app core.App) error {
 			existing.AddIndex("idx_accounts_join", false, "join_verifier", "")
 			changed = true
 		}
+		if existing.Fields.GetByName("log_id") == nil {
+			existing.Fields.Add(logIDField())
+			changed = true
+		}
 		if !changed {
 			return nil
 		}
@@ -172,6 +234,7 @@ func ensureAccounts(app core.App) error {
 
 	c.Fields.Add(quotaField())
 	c.Fields.Add(joinVerifierField())
+	c.Fields.Add(logIDField())
 	c.AddIndex("idx_accounts_join", false, "join_verifier", "")
 
 	// No collection rules: every route is a Go handler that checks the device
