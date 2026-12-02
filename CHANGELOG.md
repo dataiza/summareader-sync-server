@@ -5,6 +5,8 @@ release workflow refuses to publish without a section here that names it.
 
 ## Unreleased
 
+- A library's view in the window and on the web page has *Delete this library from the server*: after you type the library's short ID it deletes that library alone, with its entries, pictures, paired devices, events and recovery code, and compacts the database; the other libraries stay. Its devices keep their own copies and are refused afterwards (401), so the app shows them as unpaired. The route is `DELETE /operator/libraries/{id}` with `{"confirm": "<short ID>"}`, on the operator token and over TLS only. It shares `GET /operator/wipe` with *Delete synced data*, which names the library while one is being deleted, and only one deletion of either kind runs at a time; uploads, new accounts and devices wait (503) while either runs.
+- *Delete synced data* no longer says the first device reconnects with only the address: since 4.0.0 it needs a server code.
 - The window and the web page list every library on the server, also when there is only one: its name (*Unnamed* until the app sends one), its short ID (the first eight characters of its id, as `abcd·efgh`, the same the app shows) and its devices, entries and size. Pressing a library opens its own view with its devices and its unused codes, and *Back* returns to the list. The page-wide device list is gone; *Cancel unused codes* stays under the list.
 - *Add this server to a device* is now *Connect a library*, with a line under it saying what the code does: a device spends it to bring one of its libraries to the server.
 - `GET /devices` carries `account_id`, the library the calling device syncs, so the app can show the library's short ID for a library that started syncing before `POST /accounts` said so.

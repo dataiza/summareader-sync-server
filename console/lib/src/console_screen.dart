@@ -57,13 +57,19 @@ String? webPageUrl({
 
 /// Delete synced data for whichever server the window shows: the system
 /// service's link when there is one, else its own. Nothing when neither can be
-/// asked.
+/// asked. Given a [library], deleting that library alone (card 1203).
 Widget? wipeFooter({
   ServerApi? system,
   ServerApi? own,
   required Future<void> Function() done,
+  ServerLibrary? library,
 }) => switch (system ?? own) {
-  final api? => WipeSection(key: ObjectKey(api), api: api, done: done),
+  final api? => WipeSection(
+    key: ValueKey((api, library?.id)),
+    api: api,
+    done: done,
+    library: library,
+  ),
   null => null,
 };
 
@@ -1421,6 +1427,12 @@ class _ConsoleScreenState extends State<ConsoleScreen>
       null => null,
     },
     footer: wipeFooter(system: _systemApi, own: _ownApi, done: _refresh),
+    libraryFooter: (library) => wipeFooter(
+      system: _systemApi,
+      own: _ownApi,
+      done: _refresh,
+      library: library,
+    ),
     onRename: _renameDevice,
     onRevoke: _revokeDevice,
     onResume: _resumeDevice,

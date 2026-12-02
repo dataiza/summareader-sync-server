@@ -17,9 +17,11 @@ Map<String, dynamic> _wipe({
   bool done = false,
   int entries = 0,
   int blobs = 0,
+  String? library,
 }) => {
   'running': running,
   'done': done,
+  'library': ?library,
   'entries_total': 4,
   'entries_removed': entries,
   'blobs_total': 1,
@@ -80,10 +82,12 @@ class _Server {
       return http.Response('{"error":"unauthorized"}', 401);
     }
     final path = request.url.path;
-    if (request.method == 'POST') {
+    if (request.method == 'POST' || request.method == 'DELETE') {
       posts.add((path, jsonDecode(request.body)));
     }
-    if (request.method == 'DELETE') cancelledInvites++;
+    if (request.method == 'DELETE' && path == '/operator/invites') {
+      cancelledInvites++;
+    }
     final (status, body) = switch ((request.method, path)) {
       ('GET', '/operator/pairing') => (
         200,
@@ -109,6 +113,9 @@ class _Server {
       ('DELETE', '/operator/invites') => (200, <String, dynamic>{'ok': true}),
       ('POST', '/operator/remove') => (200, <String, dynamic>{}),
       ('POST', '/operator/wipe') => (202, _wipe(running: true)),
+      ('DELETE', final library)
+          when library.startsWith('/operator/libraries/') =>
+        (202, _wipe(running: true, library: library.split('/').last)),
       ('GET', '/operator/wipe') => (
         200,
         wipes.length > 1 ? wipes.removeAt(0) : wipes.single,
@@ -541,7 +548,7 @@ void main() {
     }
 
     await answer('nope');
-    expect(find.textContaining('the word was not'), findsOneWidget);
+    expect(find.textContaining('Not deleted'), findsOneWidget);
     expect(server.posts.where((p) => p.$1 == '/operator/wipe'), isEmpty);
 
     await answer('delete');
@@ -564,5 +571,88 @@ void main() {
     await _login(tester, 'good');
     await tester.pump();
     expect(find.byType(LinearProgressIndicator), findsOneWidget);
+  });
+
+  group('deleting one library (card 1203)', () {
+    _Server withTwo() => _Server()
+      ..devices = [
+        {
+          'id': 'd1',
+          'account': 'w0rk1234abcdefg',
+          'label': 'Phone',
+          'last_seen': '2026-11-30T09:00:00Z',
+        },
+      ]
+      ..libraryRows = [
+        {'id': 'w0rk1234abcdefg', 'label': 'Work', 'devices': 1},
+        {'id': 'h0me5678abcdefg', 'label': 'Home'},
+      ];
+
+    Future<void> answer(WidgetTester tester, String typed) async {
+      await tester.tap(find.text('Delete this library from the server…'));
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.enterText(
+        find.descendant(
+          of: find.byType(Dialog),
+          matching: find.byType(TextField),
+        ),
+        typed,
+      );
+      await tester.tap(find.text('Delete'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+    }
+
+    testWidgets('it wants the library\'s short ID, then follows', (
+      tester,
+    ) async {
+      // One look each for the two sections on entry, then the deletion.
+      final server = withTwo()
+        ..wipes = [
+          _wipe(),
+          _wipe(),
+          _wipe(running: true, entries: 2, library: 'w0rk1234abcdefg'),
+          _wipe(done: true, entries: 4, blobs: 1, library: 'w0rk1234abcdefg'),
+        ];
+      await _open(tester, server: server);
+      await _login(tester, 'good');
+      await tester.tap(find.text('Work'));
+      await tester.pump();
+      expect(find.text('Delete this library from the server…'), findsOneWidget);
+
+      // Not delete, and not another library's ID.
+      for (final wrong in ['delete', 'h0me·5678']) {
+        await answer(tester, wrong);
+        expect(find.textContaining('Not deleted'), findsOneWidget);
+      }
+      expect(
+        server.posts.where((p) => p.$1.startsWith('/operator/libraries/')),
+        isEmpty,
+      );
+
+      await answer(tester, 'w0rk·1234');
+      expect(server.posts.last.$1, '/operator/libraries/w0rk1234abcdefg');
+      expect(server.posts.last.$2, {'confirm': 'w0rk·1234'});
+      expect(
+        find.text('Deleted 2 of 4 entries, 0 of 1 picture.'),
+        findsOneWidget,
+      );
+      expect(find.byType(LinearProgressIndicator), findsOneWidget);
+    });
+
+    testWidgets('the whole-server section does not follow a library\'s', (
+      tester,
+    ) async {
+      final server = withTwo()
+        ..wipes = [_wipe(running: true, library: 'w0rk1234abcdefg')];
+      await _open(tester, server: server);
+      await _login(tester, 'good');
+      await tester.pump();
+      expect(find.byType(LinearProgressIndicator), findsNothing);
+      await tester.tap(find.text('Work'));
+      await tester.pump();
+      await tester.pump();
+      expect(find.byType(LinearProgressIndicator), findsOneWidget);
+    });
   });
 }

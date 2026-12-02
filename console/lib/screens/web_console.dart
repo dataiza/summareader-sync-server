@@ -388,6 +388,12 @@ class _WebConsoleState extends State<WebConsole> with WidgetsBindingObserver {
             WipeSection(api: api, done: _refresh),
           ],
         ),
+        libraryFooter: (library) => WipeSection(
+          key: ValueKey(library.id),
+          api: api,
+          done: _refresh,
+          library: library,
+        ),
       ),
     ),
   );

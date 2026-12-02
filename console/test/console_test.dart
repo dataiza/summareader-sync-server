@@ -482,6 +482,14 @@ void main() {
     expect(wipeFooter(done: () async {}), isNull);
   });
 
+  test('a library\'s view deletes that library alone (card 1203)', () {
+    final api = ServerApi(http.Client(), Uri.parse('https://h'), 't');
+    const library = ServerLibrary(id: 'w0rk1234abcdefg');
+    final section = wipeFooter(own: api, done: () async {}, library: library);
+    expect((section! as WipeSection).library, library);
+    expect(section.key, isNot(wipeFooter(own: api, done: () async {})!.key));
+  });
+
   testWidgets('a system service\'s wipe goes to its link', (tester) async {
     final seen = await pumpWipe(tester, system: true, own: true);
     expect(seen, ['GET system.example /operator/wipe']);

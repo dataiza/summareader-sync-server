@@ -383,7 +383,7 @@ class ConsoleView extends StatefulWidget {
 
   /// Drawn at the end of a library's own view, for what the host can do to
   /// that library and this view cannot: deleting it from the server.
-  final Widget Function(ServerLibrary library)? libraryFooter;
+  final Widget? Function(ServerLibrary library)? libraryFooter;
 
   @override
   State<ConsoleView> createState() => _ConsoleViewState();

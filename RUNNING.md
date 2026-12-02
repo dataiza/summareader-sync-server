@@ -317,7 +317,7 @@ What it shows and what each control does:
 | **Start / Stop** | the server. With a user service installed this runs `summareader-sync service start\|stop --user`, on every system; without one it starts a child process |
 | **Run from boot (advanced)** | under *When it starts*: installs the [system service](#a-system-service-started-at-boot) with administrator rights, which the system asks for — pkexec on Linux, an administrator prompt on macOS and Windows. Asks for the address (`0.0.0.0:8099`) and whether to copy this library to it, and stops the window's own server first; a user service is removed once the system one runs. The password is shown once with *Copy*, and the window keeps the address, password and certificate fingerprint in `system-service.json`, readable by you alone, beside its config file. From then on the window manages that server like a remote one: its status, no *Start* or *Stop* (the system starts it at boot), and its own settings in place of *How it is reached*. A window that finds a system service without that file asks once for the address and password, and shows the certificate it is presented before keeping it. *Uninstall* asks for administrator rights too; the library is kept |
 | **Open PocketBase dashboard** | PocketBase's admin interface, which is the real one — see [Administration](#administration) |
-| **Delete synced data** | at the bottom of the Status page, the same control as on the [web page](#the-web-page), for the server the window shows: its own, or the system service at its link. Not drawn while the server is stopped or has no certificate yet, because the server does not serve it over plain http |
+| **Delete synced data** | at the bottom of the Status page, the same control as on the [web page](#the-web-page), and *Delete this library from the server* at the bottom of a library's view, for the server the window shows: its own, or the system service at its link. Not drawn while the server is stopped or has no certificate yet, because the server does not serve it over plain http |
 | **Settings** | under *How it is reached*, for the window's own server: what it runs with and which of it may change, as on the web page. The address and port are left out, because the *Address* control above edits them and restarts the server. Changes take effect at the next restart. Not drawn while the server is stopped or has no certificate yet, for the same reason as *Delete synced data* |
 | **Connect a library** | asks the server for a one-time code and shows it as a QR code and as text, with when it runs out and a menu of which address to put in the QR. A device spends it to bring one of its libraries here; it always makes a new library. Off while the window's own server is stopped, which says *Start the server to connect a library.* See [the first device](#the-first-device-and-every-one-after-it) |
 
@@ -403,17 +403,30 @@ empties its own library and keeps the account and devices. When the rows are gon
 certificate: compare the fingerprint the page shows with the one in the
 server log before going on.
 
+**Delete this library from the server**, at the bottom of a library's own
+view (in the window too), deletes that library alone after you type its short
+ID (`DELETE /operator/libraries/{id}` with `{"confirm":"abcd·efgh"}` and the
+operator token; the dot may be left out or typed as `-`, in either case): its
+entries and pictures, its paired devices, its events and its recovery code,
+and the library itself. The other libraries are untouched. Its devices keep
+their own copies; their tokens are refused afterwards with 401, so the app
+shows them as unpaired. It is compacted afterwards and followed on the same
+progress as *Delete synced data* (`GET /operator/wipe`, which then carries the
+library's `id` as `library`), and only one deletion of either kind runs at a
+time: the other is answered 409 until it ends.
+
 The deletion runs on the server, a few thousand rows at a time, and the page
 shows how far it has got; a reload
 picks the progress up again, and a second press while it runs starts nothing
 (`GET /operator/wipe` gives the same figures, on the same token). Uploads, and new
-accounts and devices, are refused with 503 while it runs; afterwards a device's
+accounts and devices, are refused with 503 while either kind runs; afterwards a device's
 token is refused too. If the server stops halfway, the libraries are left partly emptied: delete again to finish it.
 
 The page is off while `--insecure-http` is on. It answers only over TLS, so the
 token is never typed into a page that might have arrived in the clear, and
 under `--insecure-http` the server cannot tell the two apart. With no token, or
-over plain HTTP, `/`, `/pair` and every file of the page answer 404.
+over plain HTTP, `/`, `/pair` and every file of the page answer 404, and so
+do both deletions, even from this machine.
 The other `/operator/` routes (renaming, stopping and removing devices) answer
 plain HTTP only from this machine, which is how `summareader-sync devices` and
 the console reach a local server under `--insecure-http`; from anywhere else

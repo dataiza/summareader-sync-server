@@ -457,6 +457,8 @@ func registerRoutes(e *core.ServeEvent) error {
 	e.Router.POST("/operator/remove", handleOperatorRemove)
 	e.Router.POST("/operator/wipe", handleOperatorWipe)
 	e.Router.GET("/operator/wipe", handleOperatorWipeProgress)
+	// One library, with its devices; the other libraries stay. Card 1203.
+	e.Router.DELETE("/operator/libraries/{id}", handleOperatorDeleteLibrary)
 
 	// The web page, where there is no console; see webpage.go. Its files:
 	// no auth of their own, off when no operator token is set. "{$}" makes
