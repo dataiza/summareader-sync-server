@@ -394,6 +394,28 @@ func xdgDataHome() string {
 	return filepath.Join(home, ".local", "share")
 }
 
+// pbSkipSuccessLogKey is the request-event key PocketBase's activity logger
+// checks before writing a row. The package keeps it unexported, so it is
+// spelled out here; TestBlobsAndBatchesLogOnlyFailures notices if an upgrade
+// renames it.
+const pbSkipSuccessLogKey = "__skipSuccessActivityLogger"
+
+// logOnlyFailures keeps a request out of PocketBase's request log unless it
+// was refused or failed.
+//
+// A first sync sends tens of thousands of blobs and batches, and a row for
+// each one made the log database the larger of the two and added a write to
+// every upload. apis.SkipSuccessActivityLog is not used because it counts as
+// failed only a handler that returns an error, and ours answer a refusal with
+// a written 4xx or 5xx and no error, so it would have dropped those as well.
+func logOnlyFailures(e *core.RequestEvent) error {
+	err := e.Next()
+	if err == nil && e.Status() < http.StatusBadRequest {
+		e.Set(pbSkipSuccessLogKey, true)
+	}
+	return err
+}
+
 // The five operations, frozen.
 //
 // append, readFrom, putBlob, getBlob, subscribe. Nothing else is offered, and
@@ -412,10 +434,10 @@ func registerRoutes(e *core.ServeEvent) error {
 	// records and one POST each was the whole of its cost: the work per
 	// record is a third of a millisecond, the round-trip to reach it is
 	// twenty or more.
-	e.Router.POST("/append-batch", handleAppendBatch)
+	e.Router.POST("/append-batch", handleAppendBatch).BindFunc(logOnlyFailures)
 	e.Router.GET("/from/{seq}", handleReadFrom)
-	e.Router.PUT("/blob/{name}", handlePutBlob)
-	e.Router.GET("/blob/{name}", handleGetBlob)
+	e.Router.PUT("/blob/{name}", handlePutBlob).BindFunc(logOnlyFailures)
+	e.Router.GET("/blob/{name}", handleGetBlob).BindFunc(logOnlyFailures)
 	e.Router.GET("/subscribe", handleSubscribe)
 
 	// Deletion is a separate, deliberate operation — never folded into

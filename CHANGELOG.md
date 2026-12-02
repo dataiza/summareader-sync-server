@@ -3,6 +3,10 @@
 The version a release is tagged with is the one in `version.go`, and the
 release workflow refuses to publish without a section here that names it.
 
+## Unreleased
+
+- Picture uploads and downloads and batched appends (`PUT`/`GET /blob/{name}`, `POST /append-batch`) leave a row in the request log only when they are refused or fail. A first sync used to write one per picture and batch, which made the log database the larger of the two and added a write to every upload. Every other route is logged as before.
+
 ## 4.2.0
 
 - **The pairing dialog offers one address.** Where the machine has several, the window shows the one a phone should use, selected, with *Other addresses* to show the rest as before: the bound address when one is set, otherwise the first that is not a virtual interface's. Kubernetes interfaces (`k8s-`, `cni`, `flannel`, `cali`) now count as virtual and go to the back, as Docker's and libvirt's already did. The bind *Address* menu still lists every address.
