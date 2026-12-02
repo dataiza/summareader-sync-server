@@ -1,14 +1,34 @@
 # The operator's web page. Flutter compiles it to static files that the Go
 # stage embeds, so the host needs no Flutter. It runs on the build platform
 # because the output is the same whichever architecture the image is for.
-# 3.44.0 is the newest tag this image is published under; CI builds with 3.47.0.
-FROM --platform=$BUILDPLATFORM ghcr.io/cirruslabs/flutter:3.44.0 AS web
+#
+# Flutter is installed here from the official stable archive, at the version
+# CI builds with. The cirruslabs image this used is published up to 3.44.0
+# only, whose Dart is older than the 3.13 the console needs (window_manager),
+# so the image could not be built from 3.4.0 on. The archive is x64: the
+# build platform has to be too. Bump the three together with CI.
+FROM --platform=$BUILDPLATFORM debian:bookworm-slim AS web
+ARG FLUTTER_VERSION=3.47.0
+ARG FLUTTER_SHA256=26cd99d3d94b1367e6b50535a18aeef0282c10a535bbe3ec493534dcdab75296
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ca-certificates curl git unzip xz-utils \
+    && rm -rf /var/lib/apt/lists/* \
+    && curl -fsSL -o /tmp/flutter.tar.xz \
+        "https://storage.googleapis.com/flutter_infra_release/releases/stable/linux/flutter_linux_${FLUTTER_VERSION}-stable.tar.xz" \
+    && echo "${FLUTTER_SHA256}  /tmp/flutter.tar.xz" | sha256sum -c - \
+    && tar -xJf /tmp/flutter.tar.xz -C /opt \
+    && rm /tmp/flutter.tar.xz \
+    # The archive's git checkout belongs to another user than root, and git
+    # refuses to read it without this.
+    && git config --global --add safe.directory /opt/flutter
+ENV PATH=/opt/flutter/bin:$PATH
 WORKDIR /src
 COPY console/pubspec.yaml console/pubspec.lock console/analysis_options.yaml console/
 COPY console/lib console/lib
 COPY console/web console/web
 COPY console/assets console/assets
 COPY console/packages console/packages
+COPY console/macos/Runner/Assets.xcassets/AppIcon.appiconset/app_icon_64.png console/macos/Runner/Assets.xcassets/AppIcon.appiconset/
 COPY scripts/build-web.sh scripts/build-web.sh
 COPY webui webui
 RUN scripts/build-web.sh

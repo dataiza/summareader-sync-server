@@ -22,4 +22,7 @@
 !console/web
 !console/assets
 !console/packages
+# The tray icon, which pubspec.yaml bundles as an asset from where it lies;
+# without it the page does not build.
+!console/macos/Runner/Assets.xcassets/AppIcon.appiconset/app_icon_64.png
 !scripts/build-web.sh
