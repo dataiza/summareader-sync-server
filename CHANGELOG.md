@@ -3,7 +3,7 @@
 The version a release is tagged with is the one in `version.go`, and the
 release workflow refuses to publish without a section here that names it.
 
-## Unreleased
+## 4.2.0
 
 - **The pairing dialog offers one address.** Where the machine has several, the window shows the one a phone should use, selected, with *Other addresses* to show the rest as before: the bound address when one is set, otherwise the first that is not a virtual interface's. Kubernetes interfaces (`k8s-`, `cni`, `flannel`, `cali`) now count as virtual and go to the back, as Docker's and libvirt's already did. The bind *Address* menu still lists every address.
 - **A device can delete its own library from the server.** `DELETE /library` with `{"confirm": "<short ID>"}`, on the device's token and over TLS only, deletes the caller's library as *Delete this library from the server* does, with its entries, pictures, devices, events and recovery code, and answers when done with `{"entries": N, "blobs": N}`. A wrong short ID answers 400 `{"error":"not confirmed"}`, and while another deletion or a wipe runs it answers 409 `{"error":"a deletion is already running"}`. Every token of the library is refused (401) afterwards.
