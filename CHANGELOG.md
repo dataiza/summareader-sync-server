@@ -3,6 +3,10 @@
 The version a release is tagged with is the one in `version.go`, and the
 release workflow refuses to publish without a section here that names it.
 
+## Unreleased
+
+- `GET /devices` carries `account_id`, the library the calling device syncs, so the app can show the library's short ID for a library that started syncing before `POST /accounts` said so.
+
 ## 4.0.0
 
 **Breaking: a library is made from a one-time code.** A server of this version refuses an app that claims it with the address alone; SummaReader 0.158.0 or later spends the code from *Add this server to a device*. Devices already paired keep syncing with their tokens.

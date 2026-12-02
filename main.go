@@ -1449,9 +1449,13 @@ func handleListDevices(e *core.RequestEvent) error {
 	// Which of them is asking. The caller cannot work this out from its own
 	// token — it never learns the id that token belongs to — and a list where
 	// "this device" is a guess is a list somebody revokes themselves from.
+	// And which library it is on, which the app shows as the library's short
+	// ID so a person can match it to the server's own pages (card 1202): a
+	// library that synced before /accounts said so learns it here.
 	return e.JSON(http.StatusOK, map[string]any{
-		"devices": devices,
-		"self":    callerID,
+		"devices":    devices,
+		"self":       callerID,
+		"account_id": accountID,
 	})
 }
 

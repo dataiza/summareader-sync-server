@@ -1001,3 +1001,23 @@ func TestADeviceRenamesOnlyItsOwnLibrary(t *testing.T) {
 		t.Fatalf("library = %q after clearing, want empty", got)
 	}
 }
+
+// The app learns which of the server's libraries it syncs from /devices, for
+// a library that started syncing before /accounts said so. Card 1202.
+func TestListingDevicesNamesTheCallersLibrary(t *testing.T) {
+	app, _ := newTestApp(t)
+	first, err := createAccount(app, "My library", "Desktop")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var body struct {
+		AccountID string `json:"account_id"`
+	}
+	recorder := callDevices(t, app, first.Token)
+	if err := json.Unmarshal(recorder.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	if body.AccountID != first.AccountID {
+		t.Fatalf("account_id %q, want %q", body.AccountID, first.AccountID)
+	}
+}
