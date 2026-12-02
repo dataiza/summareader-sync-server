@@ -3,8 +3,10 @@
 The version a release is tagged with is the one in `version.go`, and the
 release workflow refuses to publish without a section here that names it.
 
-## Unreleased
+## 4.3.0
 
+- **Configuration › Bind address shows the usual choices.** This machine's address, `127.0.0.1`, `0.0.0.0` and the first address on a real interface, with *Other addresses* for the rest, instead of every address the machine has.
+- **Copy buttons say so.** *Copy*, *Copy code* and *Copy web page address* change to *Copied* with a tick for two seconds when pressed.
 - Picture uploads and downloads and batched appends (`PUT`/`GET /blob/{name}`, `POST /append-batch`) leave a row in the request log only when they are refused or fail. A first sync used to write one per picture and batch, which made the log database the larger of the two and added a write to every upload. Every other route is logged as before.
 - `GET /subscribe` answers `"log"` beside `"head"`: an id for the library's log, made with the library and replaced whenever its log is emptied (a device's wipe, *Delete synced data*, deleting the library). A wiped library counts from 1 again, so once its new log grew past where a device left off, the head alone could not tell the device it was reading a different log; a changed `log` can. Libraries that exist before the upgrade are given one on the first start. Appends leave it alone, and older apps ignore it.
 

@@ -7,7 +7,7 @@
 ///
 /// Kept in step with pubspec.yaml, and through that with the server it supervises:
 /// one release, one number, however many programs it is spread across.
-const consoleVersion = '4.2.0';
+const consoleVersion = '4.3.0';
 
 /// What the page's browser tab is called: the name and the version, so a tab
 /// says which server it is before it is looked at. index.html carries the
